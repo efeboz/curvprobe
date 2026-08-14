@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# experiment outputs: metadata is checked in explicitly, artifacts are not
+runs/**/*.pt
+runs/**/*.npz
+profiles/
+reports/
+data/
