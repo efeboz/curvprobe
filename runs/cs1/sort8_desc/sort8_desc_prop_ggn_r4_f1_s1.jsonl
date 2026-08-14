@@ -1,0 +1,14 @@
+{"budget": 28228, "budget_used": 28211, "event": "plan", "meta": {"log_scores": true, "r_max": 16, "r_min": 0, "seed": 1}, "ranks": {"blocks.0.attn.k_proj": 6, "blocks.0.attn.o_proj": 6, "blocks.0.attn.q_proj": 5, "blocks.0.attn.v_proj": 7, "blocks.0.mlp.fc_in": 5, "blocks.0.mlp.fc_out": 5, "blocks.1.attn.k_proj": 4, "blocks.1.attn.o_proj": 4, "blocks.1.attn.q_proj": 4, "blocks.1.attn.v_proj": 4, "blocks.1.mlp.fc_in": 4, "blocks.1.mlp.fc_out": 4, "blocks.2.attn.k_proj": 0, "blocks.2.attn.o_proj": 3, "blocks.2.attn.q_proj": 0, "blocks.2.attn.v_proj": 3, "blocks.2.mlp.fc_in": 4, "blocks.2.mlp.fc_out": 3, "unembed": 3}, "rule": "prop", "signal": "ggn", "trainable": 28211, "unfrozen": []}
+{"config": {"betas": [0.9, 0.98], "device": "cpu", "eval_every": 200, "extra": {}, "grad_clip": 1.0, "log_every": 100, "lr": 0.003, "seed": 1, "steps": 500, "warmup": 100, "weight_decay": 0.0}, "event": "start", "total": 626227, "trainable": 28211}
+{"lr": 6e-05, "seconds": 0.026799291954375803, "step": 0, "train_loss": 11.537967681884766}
+{"accuracy": 0.08282470703125, "loss": 11.74625015258789, "split": "eval", "step": 0}
+{"lr": 0.002999958362820466, "seconds": 2.8342071250081062, "step": 100, "train_loss": 0.13235515356063843}
+{"lr": 0.0025970674247906556, "seconds": 5.472733499947935, "step": 200, "train_loss": 0.012115666642785072}
+{"accuracy": 0.99761962890625, "loss": 0.007677578367292881, "split": "eval", "step": 200}
+{"lr": 0.0016393972338002404, "seconds": 8.288494291948155, "step": 300, "train_loss": 0.000836133782286197}
+{"lr": 0.0006879379994509728, "seconds": 10.932593625038862, "step": 400, "train_loss": 0.00026693963445723057}
+{"accuracy": 1.0, "loss": 0.00042930193012580276, "split": "eval", "step": 400}
+{"lr": 0.00030000000000000003, "seconds": 13.714936250005849, "step": 499, "train_loss": 0.0003116835141554475}
+{"accuracy": 1.0, "loss": 0.0004105296393390745, "split": "eval", "step": 499}
+{"event": "end", "seconds": 13.881292667007074}
+{"best_accuracy": 1.0, "budget": 28228, "budget_frac": 1.0, "budget_used": 28211, "event": "result", "final_accuracy": 1.0, "final_loss": 0.0004105296393390745, "profile_meta": {"n_probes": 16, "probe_hash": "ad2ddda5b3d0d8ba", "wall_clock_s": 105.05627929104958}, "rank": 4, "ranks": {"blocks.0.attn.k_proj": 6, "blocks.0.attn.o_proj": 6, "blocks.0.attn.q_proj": 5, "blocks.0.attn.v_proj": 7, "blocks.0.mlp.fc_in": 5, "blocks.0.mlp.fc_out": 5, "blocks.1.attn.k_proj": 4, "blocks.1.attn.o_proj": 4, "blocks.1.attn.q_proj": 4, "blocks.1.attn.v_proj": 4, "blocks.1.mlp.fc_in": 4, "blocks.1.mlp.fc_out": 4, "blocks.2.attn.k_proj": 0, "blocks.2.attn.o_proj": 3, "blocks.2.attn.q_proj": 0, "blocks.2.attn.v_proj": 3, "blocks.2.mlp.fc_in": 4, "blocks.2.mlp.fc_out": 3, "unembed": 3}, "rule": "prop", "run": "sort8_desc_prop_ggn_r4_f1_s1", "seed": 1, "signal": "ggn", "source": "sort8", "target": "sort8_desc", "train_seconds": 13.881292667007074, "trainable": 28211, "unfrozen": []}

@@ -1,0 +1,14 @@
+{"budget": 28228, "budget_used": 28151, "event": "plan", "meta": {"log_scores": true, "r_max": 16, "r_min": 0, "seed": 1}, "ranks": {"blocks.0.attn.k_proj": 6, "blocks.0.attn.o_proj": 2, "blocks.0.attn.q_proj": 1, "blocks.0.attn.v_proj": 6, "blocks.0.mlp.fc_in": 4, "blocks.0.mlp.fc_out": 3, "blocks.1.attn.k_proj": 6, "blocks.1.attn.o_proj": 0, "blocks.1.attn.q_proj": 5, "blocks.1.attn.v_proj": 1, "blocks.1.mlp.fc_in": 6, "blocks.1.mlp.fc_out": 3, "blocks.2.attn.k_proj": 0, "blocks.2.attn.o_proj": 5, "blocks.2.attn.q_proj": 6, "blocks.2.attn.v_proj": 3, "blocks.2.mlp.fc_in": 2, "blocks.2.mlp.fc_out": 8, "unembed": 7}, "rule": "random", "signal": "ggn", "trainable": 28151, "unfrozen": []}
+{"config": {"betas": [0.9, 0.98], "device": "cpu", "eval_every": 200, "extra": {}, "grad_clip": 1.0, "log_every": 100, "lr": 0.003, "seed": 1, "steps": 500, "warmup": 100, "weight_decay": 0.0}, "event": "start", "total": 626167, "trainable": 28151}
+{"lr": 6e-05, "seconds": 0.026967416051775217, "step": 0, "train_loss": 11.537967681884766}
+{"accuracy": 0.08270263671875, "loss": 11.74743938446045, "split": "eval", "step": 0}
+{"lr": 0.002999958362820466, "seconds": 2.8302320410730317, "step": 100, "train_loss": 0.20084248483181}
+{"lr": 0.0025970674247906556, "seconds": 5.478444708045572, "step": 200, "train_loss": 0.011387128382921219}
+{"accuracy": 0.99908447265625, "loss": 0.0057739089243113995, "split": "eval", "step": 200}
+{"lr": 0.0016393972338002404, "seconds": 8.309857500018552, "step": 300, "train_loss": 0.0023976594675332308}
+{"lr": 0.0006879379994509728, "seconds": 10.960186999989673, "step": 400, "train_loss": 0.0004310676595196128}
+{"accuracy": 1.0, "loss": 0.000738779257517308, "split": "eval", "step": 400}
+{"lr": 0.00030000000000000003, "seconds": 13.743114916025661, "step": 499, "train_loss": 0.0004042146319989115}
+{"accuracy": 1.0, "loss": 0.000342281797202304, "split": "eval", "step": 499}
+{"event": "end", "seconds": 13.90357954101637}
+{"best_accuracy": 1.0, "budget": 28228, "budget_frac": 1.0, "budget_used": 28151, "event": "result", "final_accuracy": 1.0, "final_loss": 0.000342281797202304, "profile_meta": {"n_probes": 16, "probe_hash": "ad2ddda5b3d0d8ba", "wall_clock_s": 105.05627929104958}, "rank": 4, "ranks": {"blocks.0.attn.k_proj": 6, "blocks.0.attn.o_proj": 2, "blocks.0.attn.q_proj": 1, "blocks.0.attn.v_proj": 6, "blocks.0.mlp.fc_in": 4, "blocks.0.mlp.fc_out": 3, "blocks.1.attn.k_proj": 6, "blocks.1.attn.o_proj": 0, "blocks.1.attn.q_proj": 5, "blocks.1.attn.v_proj": 1, "blocks.1.mlp.fc_in": 6, "blocks.1.mlp.fc_out": 3, "blocks.2.attn.k_proj": 0, "blocks.2.attn.o_proj": 5, "blocks.2.attn.q_proj": 6, "blocks.2.attn.v_proj": 3, "blocks.2.mlp.fc_in": 2, "blocks.2.mlp.fc_out": 8, "unembed": 7}, "rule": "random", "run": "sort8_desc_random_ggn_r4_f1_s1", "seed": 1, "signal": "ggn", "source": "sort8", "target": "sort8_desc", "train_seconds": 13.90357954101637, "trainable": 28151, "unfrozen": []}
