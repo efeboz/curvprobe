@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "curvalloc"
+version = "0.1.0"
+description = "Curvature-guided budget allocation for parameter-efficient fine-tuning"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.2", "numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+report = ["plotly>=5.18"]
+cs2 = ["datasets>=2.16", "transformers>=4.38"]
+dev = ["pytest>=8.0", "ruff>=0.4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: excluded from the fast CI subset (dense Hessians, long probes)",
+]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests", "case_studies"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E741"]  # `l`, `I`, `O` are legitimate math names here
