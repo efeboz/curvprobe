@@ -73,7 +73,7 @@ def build_model(spec, model_name: str, seed: int):
 def body_lora_targets(model) -> dict[str, list[str]]:
     """The 6 x 6 transformer weight matrices, excluding the classification head.
 
-    The head is trained in full by every arm (it has to be -- it is randomly
+    The head is trained in full by every arm (it has to be, it is randomly
     initialised), so putting it under the budget would make the comparison
     depend on how much of the budget each rule wastes on it.
     """

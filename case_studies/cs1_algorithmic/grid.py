@@ -31,7 +31,7 @@ from curvalloc import default_lora_targets, profile_model, spearman  # noqa: E40
 from curvalloc.models import TinyTransformer, TinyTransformerConfig  # noqa: E402
 from curvalloc.report import build_report  # noqa: E402
 
-#: (rule, signal, permutation-control) -- the cs1 comparison set.
+#: The cs1 comparison set, as (rule, signal, permutation-control).
 ARMS: tuple[tuple[str, str, bool], ...] = (
     ("uniform", "ggn", False),
     ("prop", "gradnorm", False),   # first-order heuristic baseline
@@ -49,7 +49,8 @@ def _common_args(args: argparse.Namespace, extra: list[str]) -> list[str]:
         "--source", args.source, "--target", args.target,
         "--d-model", str(args.d_model), "--n-layers", str(args.n_layers),
         "--pretrain-steps", str(args.pretrain_steps), "--steps", str(args.steps),
-        "--rank", str(args.rank), "--n-probes", str(args.n_probes),
+        "--rank", str(args.rank), "--ft-lr", str(args.ft_lr),
+        "--n-probes", str(args.n_probes),
         "--probe-examples", str(args.probe_examples),
         *extra,
         "--signals", *args.signals,  # nargs="+": must come last or it eats later flags
@@ -172,6 +173,9 @@ def main(argv: list[str] | None = None):
     p.add_argument("--n-layers", type=int, default=4)
     p.add_argument("--pretrain-steps", type=int, default=4000)
     p.add_argument("--steps", type=int, default=1500)
+    p.add_argument("--ft-lr", type=float, default=1e-3,
+                   help="calibrate this against a full-fine-tuning ceiling before "
+                        "trusting any arm; 3x wrong swamps the allocation effect")
     p.add_argument("--n-probes", type=int, default=16)
     p.add_argument("--probe-examples", type=int, default=1024)
     p.add_argument("--signals", nargs="+",

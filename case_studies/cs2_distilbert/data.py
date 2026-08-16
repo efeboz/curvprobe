@@ -25,7 +25,8 @@ class GlueSpec:
 
 GLUE_TASKS: dict[str, GlueSpec] = {
     # CoLA is the headline task: unsaturated at these budgets, so the budget
-    # actually binds. SST-2 saturates near 90% at any budget -- sanity run only.
+    # actually binds. SST-2 saturates near 90% at any budget, so it is a sanity
+    # run only.
     "cola": GlueSpec("cola", ("sentence",), 2, "mcc"),
     "sst2": GlueSpec("sst2", ("sentence",), 2, "accuracy"),
 }
@@ -104,7 +105,7 @@ def probe_batches(data: dict[str, Any], n_examples: int, *, seed: int = 0) -> li
 
 
 def matthews_corrcoef(pred: torch.Tensor, gold: torch.Tensor) -> float:
-    """MCC for binary labels -- CoLA's metric, and far more seed-sensitive than accuracy.
+    """MCC for binary labels: CoLA's metric, and far more seed-sensitive than accuracy.
 
     Computed from the confusion matrix directly to avoid a scikit-learn dependency.
     """

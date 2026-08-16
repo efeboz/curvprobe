@@ -3,7 +3,7 @@
 Both tasks share one tensor format so a single training loop and a single
 :class:`~curvalloc.hvp.ProbeTask` serve them:
 
-``input_ids`` (B, T), ``targets`` (B, T), ``loss_mask`` (B, T) -- next-token
+``input_ids`` (B, T), ``targets`` (B, T), ``loss_mask`` (B, T). Next-token
 prediction with the loss restricted to the answer positions. Everything is
 generated on the fly from a seeded ``torch.Generator``; there is no dataset on
 disk, which removes an entire class of reproducibility drift.
@@ -11,19 +11,22 @@ disk, which removes an entire class of reproducibility drift.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import torch
 from torch import Tensor, nn
 
 from curvalloc import ProbeTask
 
-__all__ = ["AlgorithmicTask", "ModularArithmetic", "Sorting", "build_task", "make_probe_task"]
+__all__ = ["AlgorithmicTask", "ModularArithmetic", "Sorting", "Relabelled",
+           "build_task", "make_probe_task"]
 
 
 def _masked_cross_entropy(logits: Tensor, batch: dict[str, Tensor]) -> Tensor:
     """Mean cross-entropy over answer positions only.
 
     The mask is applied by index selection rather than by zeroing losses, so the
-    criterion's Hessian w.r.t. ``logits`` has no spurious zero block -- the GGN
+    criterion's Hessian w.r.t. ``logits`` has no spurious zero block, the GGN
     then sees exactly the positions the loss depends on.
     """
     mask = batch["loss_mask"].reshape(-1).bool()
@@ -48,7 +51,7 @@ class AlgorithmicTask:
         raise NotImplementedError
 
     def stream(self, batch_size: int, generator: torch.Generator):
-        """Infinite seeded batch iterator -- data order is part of the seed."""
+        """Infinite seeded batch iterator: data order is part of the seed."""
         while True:
             yield self.sample(batch_size, generator)
 
@@ -65,6 +68,32 @@ class AlgorithmicTask:
             "loss": float(_masked_cross_entropy(logits, batch)),
             "accuracy": float((pred == gold).double().mean()),
         }
+
+    @torch.no_grad()
+    def metrics_over(
+        self, model: nn.Module, batches: Sequence[dict[str, Tensor]]
+    ) -> dict[str, float]:
+        """Evaluate across several batches, weighted by scored tokens.
+
+        A single batch caps the held-out set at whatever fits in memory, and at
+        the accuracies these tasks reach the resulting error bar is wider than
+        the differences between allocation rules.
+        """
+        total = {"loss": 0.0, "accuracy": 0.0}
+        weight = 0
+        for batch in batches:
+            n = int(batch["loss_mask"].sum())
+            scores = self.metrics(model, batch)
+            for k in total:
+                total[k] += scores[k] * n
+            weight += n
+        return {k: v / max(weight, 1) for k, v in total.items()}
+
+    def eval_batches(self, n_examples: int, batch_size: int, seed: int) -> list[dict[str, Tensor]]:
+        """A fixed held-out set, split into batches. Same seed gives the same set."""
+        gen = torch.Generator().manual_seed(seed)
+        n_batches = max(1, n_examples // batch_size)
+        return [self.sample(batch_size, gen) for _ in range(n_batches)]
 
 
 class ModularArithmetic(AlgorithmicTask):
@@ -115,6 +144,49 @@ class Sorting(AlgorithmicTask):
         return {"input_ids": full[:, :-1], "targets": full[:, 1:], "loss_mask": mask}
 
 
+class Relabelled(AlgorithmicTask):
+    """A task whose token vocabulary is permuted on exactly one side.
+
+    This is the task-level planted corruption. Unlike damaging a weight matrix, a
+    relabelling has a known and *localised* fix:
+
+    ``side="target"``  the answer tokens are renamed, so the correct model is
+        ``P @ unembed`` with everything upstream untouched. Only ``unembed`` has
+        to change.
+    ``side="input"``   the input tokens are renamed, so the correct model is
+        ``tok_emb[perm]``. Only the embedding has to change.
+
+    The inputs of a "target" relabelling are left alone (and vice versa), which is
+    what keeps the answer unambiguous. For modular arithmetic the answer token
+    never appears as an input anyway; for sorting it does, and leaving it
+    unpermuted is deliberate, not an oversight.
+    """
+
+    def __init__(self, base: AlgorithmicTask, side: str, seed: int = 0):
+        if side not in ("target", "input"):
+            raise ValueError("side must be 'target' or 'input'")
+        super().__init__(name=f"{base.name}_relabel_{side}{seed}",
+                         vocab_size=base.vocab_size, seq_len=base.seq_len)
+        self.base, self.side = base, side
+        g = torch.Generator().manual_seed(seed)
+        self.permutation = torch.randperm(base.vocab_size, generator=g)
+
+    @property
+    def expected_module(self) -> str:
+        return "unembed" if self.side == "target" else "tok_emb"
+
+    def sample(self, n: int, generator: torch.Generator) -> dict[str, Tensor]:
+        batch = self.base.sample(n, generator)
+        if self.side == "input":
+            batch["input_ids"] = self.permutation[batch["input_ids"]]
+        else:
+            targets = batch["targets"].clone()
+            mask = batch["loss_mask"].bool()
+            targets[mask] = self.permutation[targets[mask]]
+            batch["targets"] = targets
+        return batch
+
+
 def build_task(name: str) -> AlgorithmicTask:
     """``mod{p}_{add|mul}`` | ``sort{L}[_desc]``.
 
@@ -125,7 +197,7 @@ def build_task(name: str) -> AlgorithmicTask:
     ``sort8 -> sort8_desc``     a cheap smoke pair. Measured to *saturate*: every
         allocation rule reaches ~0.999 accuracy down to B/4, so it exercises the
         pipeline end to end but cannot separate methods. Do not draw conclusions
-        from it -- same caveat as E5 on SST-2.
+        from it, same caveat as E5 on SST-2.
     """
     if name.startswith("mod"):
         head, _, op = name.partition("_")

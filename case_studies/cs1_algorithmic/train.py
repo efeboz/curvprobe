@@ -78,7 +78,7 @@ def pretrain(args: argparse.Namespace) -> Path:
 
     gen = set_determinism(args.seed)
     model = TinyTransformer(cfg)
-    eval_batch = task.sample(1024, torch.Generator().manual_seed(10_000 + args.seed))
+    eval_set = task.eval_batches(4096, args.batch_size, seed=10_000 + args.seed)
 
     logger = JsonlLogger(ckpt.with_suffix(".jsonl"))
     train(
@@ -86,7 +86,7 @@ def pretrain(args: argparse.Namespace) -> Path:
         task.stream(args.batch_size, gen),
         task.loss,
         TrainConfig(steps=args.pretrain_steps, lr=args.lr, seed=args.seed, device=args.device),
-        evaluate=lambda m: {"split": "eval", **task.metrics(m, eval_batch)},
+        evaluate=lambda m: {"split": "eval", **task.metrics_over(m, eval_set)},
         logger=logger,
     )
     ckpt.parent.mkdir(parents=True, exist_ok=True)
@@ -167,7 +167,7 @@ def finetune(args: argparse.Namespace, ckpt: Path, profile: CurvatureProfile) ->
     else:
         inject_lora(model, plan, alpha_ratio=args.alpha_ratio, seed=args.seed)
 
-    eval_batch = task.sample(2048, torch.Generator().manual_seed(30_000))
+    eval_set = task.eval_batches(4096, args.batch_size, seed=30_000)
     name = (
         f"{args.target}_{plan.rule}_{args.signal}_r{args.rank}"
         f"_f{args.budget_frac:g}_s{args.seed}"
@@ -180,11 +180,11 @@ def finetune(args: argparse.Namespace, ckpt: Path, profile: CurvatureProfile) ->
         task.stream(args.batch_size, gen),
         task.loss,
         TrainConfig(steps=args.steps, lr=args.ft_lr, seed=args.seed, device=args.device),
-        evaluate=lambda m: {"split": "eval", **task.metrics(m, eval_batch)},
+        evaluate=lambda m: {"split": "eval", **task.metrics_over(m, eval_set)},
         logger=logger,
     )
 
-    final = task.metrics(model, eval_batch)
+    final = task.metrics_over(model, eval_set)
     train_seconds = logger.last("seconds", 0.0)
     result = {
         "run": name,
@@ -237,7 +237,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pretrain-steps", type=int, default=4000)
     p.add_argument("--steps", type=int, default=1500)
     p.add_argument("--lr", type=float, default=1e-3)
-    p.add_argument("--ft-lr", type=float, default=3e-3)
+    # 3e-3 measured 3x worse than 1e-3 on mod97_add -> mod97_mul; a mis-set
+    # adapter LR swamps any difference between allocation rules.
+    p.add_argument("--ft-lr", type=float, default=1e-3)
 
     p.add_argument("--signals", nargs="+",
                    default=["gradnorm", "htrace", "ggn", "newton", "kfac"])
