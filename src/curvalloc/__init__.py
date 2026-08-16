@@ -1,23 +1,13 @@
-"""curvalloc -- curvature-guided budget allocation for parameter-efficient fine-tuning.
+"""Verified curvature profiling and budget allocation for PEFT."""
 
-Classical first- and second-order parameter sensitivity analysis, transplanted
-from scientific computing into the PEFT setting: probe the *frozen* pretrained
-model with matrix-free curvature estimators, then spend a fixed trainable-
-parameter budget where the second-order model says it buys the most loss
-reduction.
-
-Pipeline::
-
-    profile_model(model, task, batches)   ->  CurvatureProfile   (cacheable)
-    allocate(profile, budget=B, rule=...) ->  AllocationPlan
-    inject_lora(model, plan)              ->  model ready to fine-tune
-
-The claim is an allocation *instrument*, not a new PEFT method; what is new is
-that every estimator in it is checked against an exact reference
-(:mod:`curvalloc.verify`).
-"""
-
-from .allocate import AllocationPlan, allocate, permute_ranks, spearman, uniform_budget
+from .allocate import (
+    AllocationPlan,
+    allocate,
+    permute_ranks,
+    spearman,
+    uniform_budget,
+    uniform_rank_cap,
+)
 from .estimators import (
     block_newton_gain,
     block_quadrature,
@@ -27,11 +17,11 @@ from .estimators import (
     newton_gains,
 )
 from .hvp import GGNOperator, HVPOperator, ProbeTask, default_lora_targets
-from .kfac import collect_kfac
+from .kfac import KFACFactors, collect_kfac
 from .lora import LoRALinear, count_trainable, inject_lora, merge_lora, trainable_parameters
 from .profile import SIGNALS, CurvatureProfile, ModuleScore, load_or_compute, profile_model
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AllocationPlan",
@@ -39,6 +29,7 @@ __all__ = [
     "GGNOperator",
     "HVPOperator",
     "LoRALinear",
+    "KFACFactors",
     "ModuleScore",
     "ProbeTask",
     "SIGNALS",
@@ -60,5 +51,6 @@ __all__ = [
     "spearman",
     "trainable_parameters",
     "uniform_budget",
+    "uniform_rank_cap",
     "__version__",
 ]

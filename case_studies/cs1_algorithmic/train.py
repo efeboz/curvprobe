@@ -1,15 +1,4 @@
-"""Case study 1 runner: pretrain a tiny transformer, then LoRA-finetune it under
-a curvature-guided budget.
-
-The transfer setting is what makes an allocation question well posed: the model
-is pretrained on a *source* task and adapted to a *target* task, so the modules
-that must change are a property of the task pair rather than of initialisation.
-
-    # pretrain once (cached), then fine-tune under three rules at matched budget
-    python case_studies/cs1_algorithmic/train.py --alloc uniform
-    python case_studies/cs1_algorithmic/train.py --alloc twostage --signal newton
-    python case_studies/cs1_algorithmic/train.py --alloc uniform --permute-control
-"""
+"""Pretrain a tiny transformer and adapt it under a fixed LoRA budget."""
 
 from __future__ import annotations
 
@@ -22,7 +11,7 @@ from pathlib import Path
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # runnable as a plain script
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from case_studies.cs1_algorithmic.tasks import build_task, make_probe_task  # noqa: E402
 from curvalloc import (  # noqa: E402
@@ -35,11 +24,22 @@ from curvalloc import (  # noqa: E402
     permute_ranks,
     profile_model,
     uniform_budget,
+    uniform_rank_cap,
 )
 from curvalloc.analysis import p1_check  # noqa: E402
+from curvalloc.hvp import to_device  # noqa: E402
 from curvalloc.lora import apply_unfrozen  # noqa: E402
 from curvalloc.models import TinyTransformer, TinyTransformerConfig  # noqa: E402
+from curvalloc.profile import probe_hash  # noqa: E402
 from curvalloc.training import JsonlLogger, TrainConfig, set_determinism, train  # noqa: E402
+
+DESCRIPTION = (
+    "Case study 1 runner: pretrain a tiny transformer, then LoRA-finetune it under\n"
+    "\n"
+    "python3 case_studies/cs1_algorithmic/train.py --alloc uniform\n"
+    "python3 case_studies/cs1_algorithmic/train.py --alloc rankgain --signal kfac_gain\n"
+    "python3 case_studies/cs1_algorithmic/train.py --alloc rankgain --permute-control"
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS = ROOT / "runs" / "cs1"
@@ -47,13 +47,6 @@ PROFILES = ROOT / "profiles" / "cs1"
 
 
 def model_config(args: argparse.Namespace) -> TinyTransformerConfig:
-    """One architecture spanning both tasks of the transfer pair.
-
-    Vocabulary and context are sized by the union of source and target, so the
-    same checkpoint can be adapted across a vocabulary change (mod 97 -> mod 113,
-    where the answer is expected to sit in the embedding/unembedding) without a
-    shape mismatch.
-    """
     src, tgt = build_task(args.source), build_task(args.target)
     return TinyTransformerConfig(
         vocab_size=max(src.vocab_size, tgt.vocab_size),
@@ -64,11 +57,8 @@ def model_config(args: argparse.Namespace) -> TinyTransformerConfig:
     )
 
 
-# ------------------------------------------------------------------ pretrain
-
-
+# Train the base model on the source task; cached by (task, config, seed).
 def pretrain(args: argparse.Namespace) -> Path:
-    """Train the base model on the source task; cached by (task, config, seed)."""
     task = build_task(args.source)
     cfg = model_config(args)
     tag = f"{args.source}_v{cfg.vocab_size}t{cfg.max_seq}_d{cfg.d_model}l{cfg.n_layers}"
@@ -90,19 +80,25 @@ def pretrain(args: argparse.Namespace) -> Path:
         logger=logger,
     )
     ckpt.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"config": asdict(cfg), "state_dict": model.state_dict(),
-                "source": args.source, "seed": args.seed}, ckpt)
+    torch.save(
+        {
+            "config": asdict(cfg),
+            "state_dict": model.state_dict(),
+            "source": args.source,
+            "seed": args.seed,
+        },
+        ckpt,
+    )
     return ckpt
-
-
-# ------------------------------------------------------------------- profile
 
 
 def _profile_key(args: argparse.Namespace, ckpt: Path) -> str:
     h = hashlib.sha256(ckpt.read_bytes()).hexdigest()[:12]
+    sig = "-".join(sorted(args.signals))
     return (
         f"{args.source}->{args.target}_{h}_n{args.n_probes}"
         f"_p{args.probe_examples}_seed{args.profile_seed}"
+        f"_kgd{args.kfac_gain_damping_rel:g}_{sig}"
     )
 
 
@@ -132,12 +128,16 @@ def build_profile(args: argparse.Namespace, ckpt: Path) -> CurvatureProfile:
             dtype=torch.float64 if args.probe_fp64 else None,
             lanczos_k=args.lanczos_k,
             newton_k=args.newton_k,
+            kfac_gain_damping_rel=args.kfac_gain_damping_rel,
         ),
         force=args.force_profile,
+        require_signals=args.signals,
+        expect={
+            "n_probes": args.n_probes,
+            "seed": args.profile_seed,
+            "probe_hash": probe_hash([to_device(b, "cpu") for b in batches]),
+        },
     )
-
-
-# ------------------------------------------------------------------ finetune
 
 
 def finetune(args: argparse.Namespace, ckpt: Path, profile: CurvatureProfile) -> dict:
@@ -155,22 +155,27 @@ def finetune(args: argparse.Namespace, ckpt: Path, profile: CurvatureProfile) ->
         rule=args.alloc,
         signal=args.signal,
         r_min=args.r_min,
-        r_max=args.r_max or 4 * args.rank,
+        r_max=args.r_max or uniform_rank_cap(profile, budget),
         log_scores=not args.raw_scores,
         seed=args.seed,
     )
     if args.permute_control:
-        plan = permute_ranks(plan, profile, seed=args.seed)
+        plan = permute_ranks(plan, profile, seed=args.permute_seed)
 
     if plan.unfrozen:
         apply_unfrozen(model, plan)
     else:
-        inject_lora(model, plan, alpha_ratio=args.alpha_ratio, seed=args.seed)
+        inject_lora(
+            model,
+            plan,
+            alpha_ratio=args.alpha_ratio,
+            seed=args.seed,
+            scaling_mode=args.lora_scaling,
+        )
 
     eval_set = task.eval_batches(4096, args.batch_size, seed=30_000)
     name = (
-        f"{args.target}_{plan.rule}_{args.signal}_r{args.rank}"
-        f"_f{args.budget_frac:g}_s{args.seed}"
+        f"{args.target}_{plan.rule}_{args.signal}_r{args.rank}_f{args.budget_frac:g}_s{args.seed}"
     )
     logger = JsonlLogger(RUNS / args.target / f"{name}.jsonl")
     logger.log(event="plan", **asdict(plan), trainable=count_trainable(model))
@@ -211,12 +216,10 @@ def finetune(args: argparse.Namespace, ckpt: Path, profile: CurvatureProfile) ->
     return result
 
 
-# ----------------------------------------------------------------------- CLI
-
-
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--source", default="mod97_add", help="pretraining task")
     p.add_argument("--target", default="mod97_mul", help="fine-tuning task")
     p.add_argument("--alloc", default="uniform", help="allocation rule")
@@ -226,8 +229,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--r-min", type=int, default=0)
     p.add_argument("--r-max", type=int, default=0, help="0 -> 4x the uniform rank")
     p.add_argument("--alpha-ratio", type=float, default=2.0)
-    p.add_argument("--permute-control", action="store_true",
-                   help="shuffle the rank multiset across same-cost modules")
+    p.add_argument("--lora-scaling", choices=("constant", "rank_stable"), default="rank_stable")
+    p.add_argument(
+        "--permute-control",
+        action="store_true",
+        help="shuffle the rank multiset across same-cost modules",
+    )
+    p.add_argument("--permute-seed", type=int, default=0)
     p.add_argument("--raw-scores", action="store_true", help="skip the log compression in `prop`")
 
     p.add_argument("--d-model", type=int, default=128)
@@ -241,8 +249,9 @@ def build_parser() -> argparse.ArgumentParser:
     # adapter LR swamps any difference between allocation rules.
     p.add_argument("--ft-lr", type=float, default=1e-3)
 
-    p.add_argument("--signals", nargs="+",
-                   default=["gradnorm", "htrace", "ggn", "newton", "kfac"])
+    p.add_argument(
+        "--signals", nargs="+", default=["gradnorm", "htrace", "ggn", "newton", "kfac", "kfac_gain"]
+    )
     p.add_argument("--n-probes", type=int, default=16)
     p.add_argument("--probe-examples", type=int, default=1024)
     p.add_argument("--probe-batch", type=int, default=256)
@@ -250,6 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile-seed", type=int, default=0)
     p.add_argument("--lanczos-k", type=int, default=8)
     p.add_argument("--newton-k", type=int, default=12)
+    p.add_argument("--kfac-gain-damping-rel", type=float, default=1e-2)
 
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="cpu")

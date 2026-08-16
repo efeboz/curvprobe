@@ -1,9 +1,4 @@
-"""GLUE data for case study 2, materialised as a fixed list of batches.
-
-Batches are built once, seeded, and reused verbatim across every method and
-every seed. That is what makes the paired-seed protocol meaningful: with the
-same seed, two methods see identical initialisation *and* identical data order.
-"""
+"""Load GLUE into fixed, seeded batches for paired comparisons."""
 
 from __future__ import annotations
 
@@ -24,9 +19,6 @@ class GlueSpec:
 
 
 GLUE_TASKS: dict[str, GlueSpec] = {
-    # CoLA is the headline task: unsaturated at these budgets, so the budget
-    # actually binds. SST-2 saturates near 90% at any budget, so it is a sanity
-    # run only.
     "cola": GlueSpec("cola", ("sentence",), 2, "mcc"),
     "sst2": GlueSpec("sst2", ("sentence",), 2, "accuracy"),
 }
@@ -41,8 +33,9 @@ def _require(module: str):
         ) from exc
 
 
-def _batches(encoded: dict[str, torch.Tensor], labels: torch.Tensor, batch_size: int,
-             order: torch.Tensor) -> list[dict[str, torch.Tensor]]:
+def _batches(
+    encoded: dict[str, torch.Tensor], labels: torch.Tensor, batch_size: int, order: torch.Tensor
+) -> list[dict[str, torch.Tensor]]:
     out = []
     for i in range(0, order.numel(), batch_size):
         idx = order[i : i + batch_size]
@@ -50,6 +43,11 @@ def _batches(encoded: dict[str, torch.Tensor], labels: torch.Tensor, batch_size:
     return out
 
 
+# Tokenise one GLUE task into fixed train/eval/probe batch lists.
+#
+# Probes are sampled from the training split and never from evaluation data.
+# They remain part of fine-tuning data, which matches the intended deployment
+# setting: allocation may use a small task-training sample before optimisation.
 def load_glue(
     task: str,
     *,
@@ -60,12 +58,6 @@ def load_glue(
     eval_subset: int | None = None,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Tokenise one GLUE task into fixed train/eval/probe batch lists.
-
-    ``probe`` is a disjoint slice of the *training* split: profiling must never
-    see evaluation data, and reusing the first training batches would correlate
-    the profile with the first optimiser steps.
-    """
     _require("transformers")
     _require("datasets")
     from datasets import load_dataset
@@ -73,13 +65,33 @@ def load_glue(
 
     spec = GLUE_TASKS[task]
     tokenizer = AutoTokenizer.from_pretrained(model_name)
-    raw = load_dataset("glue", task)
+    # datasets >= 3 requires a namespaced repo id; the bare "glue" alias only
+    # resolves on older versions, so try the canonical name first.
+    try:
+        raw = load_dataset("nyu-mll/glue", task)
+    except Exception as namespaced_error:
+        # The bare alias is useful only on old `datasets` releases.  If it also
+        # fails, preserve the first exception: otherwise an offline cache or
+        # permissions failure is masked by the bare alias's unrelated URI error.
+        try:
+            raw = load_dataset("glue", task)
+        except Exception:
+            raise namespaced_error from None
 
     def encode(split, limit: int | None):
         rows = split.select(range(min(limit, len(split)) if limit else len(split)))
-        enc = tokenizer(*[rows[k] for k in spec.keys], truncation=True,
-                        padding="max_length", max_length=max_length, return_tensors="pt")
-        return {k: enc[k] for k in ("input_ids", "attention_mask")}, torch.tensor(rows["label"])
+        # datasets >= 5 returns a lazy Column from `rows[name]`; the tokenizer
+        # needs a real list of strings.
+        texts = [list(rows[k]) for k in spec.keys]
+        enc = tokenizer(
+            *texts,
+            truncation=True,
+            padding="max_length",
+            max_length=max_length,
+            return_tensors="pt",
+        )
+        labels = torch.tensor(list(rows["label"]))
+        return {k: enc[k] for k in ("input_ids", "attention_mask")}, labels
 
     g = torch.Generator().manual_seed(seed)
     train_enc, train_y = encode(raw["train"], train_subset)
@@ -96,19 +108,18 @@ def load_glue(
     }
 
 
+# A seeded slice of training batches used for profiling.
 def probe_batches(data: dict[str, Any], n_examples: int, *, seed: int = 0) -> list[dict]:
-    """A disjoint, seeded slice of the training batches, used only for profiling."""
     g = torch.Generator().manual_seed(1000 + seed)
     n_batches = max(1, n_examples // len(data["train"][0]["labels"]))
     idx = torch.randperm(len(data["train"]), generator=g)[:n_batches]
     return [data["train"][int(i)] for i in idx]
 
 
+# MCC for binary labels: CoLA's metric, and far more seed-sensitive than accuracy.
+#
+# Computed from the confusion matrix directly to avoid a scikit-learn dependency.
 def matthews_corrcoef(pred: torch.Tensor, gold: torch.Tensor) -> float:
-    """MCC for binary labels: CoLA's metric, and far more seed-sensitive than accuracy.
-
-    Computed from the confusion matrix directly to avoid a scikit-learn dependency.
-    """
     tp = int(((pred == 1) & (gold == 1)).sum())
     tn = int(((pred == 0) & (gold == 0)).sum())
     fp = int(((pred == 1) & (gold == 0)).sum())

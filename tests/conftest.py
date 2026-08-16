@@ -1,11 +1,4 @@
-"""Shared fixtures: the three models the verification ladder climbs.
-
-* ``quadratic`` -- loss ½xᵀAx with ``A`` known, so the Hessian is exact by
-  construction (rung 1);
-* ``mlp`` -- ≤3k parameters in float64, small enough for a dense Hessian (rungs
-  2-4). ``tanh`` throughout, so the complex-step check is applicable;
-* ``tiny_transformer`` -- the real cs1 architecture in float32 (rung 5).
-"""
+"""Small models used as exact and dense numerical references."""
 
 from __future__ import annotations
 
@@ -18,8 +11,6 @@ from curvalloc.models import TinyTransformer, TinyTransformerConfig
 
 
 class Quadratic(nn.Module):
-    """``outputs = x``; paired with a ½xᵀAx criterion the Hessian *is* ``A``."""
-
     def __init__(self, A: torch.Tensor):
         super().__init__()
         self.register_buffer("A", A)
@@ -30,8 +21,6 @@ class Quadratic(nn.Module):
 
 
 class TanhMLP(nn.Module):
-    """Analytic everywhere: required for the complex-step rung."""
-
     def __init__(self, d_in=6, hidden=10, n_classes=3, dtype=torch.float64):
         super().__init__()
         self.fc1 = nn.Linear(d_in, hidden, dtype=dtype)
@@ -67,8 +56,7 @@ def mlp():
         criterion=lambda o, b: nn.functional.cross_entropy(o, b[1]),
     )
     batches = [
-        (torch.randn(8, 6, dtype=torch.float64), torch.randint(0, 3, (8,)))
-        for _ in range(2)
+        (torch.randn(8, 6, dtype=torch.float64), torch.randint(0, 3, (8,))) for _ in range(2)
     ]
     return model, task, batches
 
@@ -84,8 +72,5 @@ def tiny_transformer():
             o.reshape(-1, o.shape[-1]), b[1].reshape(-1)
         ),
     )
-    batches = [
-        (torch.randint(0, 17, (4, 8)), torch.randint(0, 17, (4, 8)))
-        for _ in range(2)
-    ]
+    batches = [(torch.randint(0, 17, (4, 8)), torch.randint(0, 17, (4, 8))) for _ in range(2)]
     return model, task, batches

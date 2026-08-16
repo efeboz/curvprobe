@@ -1,6 +1,4 @@
-"""The AdaLoRA baseline must be a *fair* baseline: identity at init, a schedule
-that actually reaches its target budget, and honest parameter accounting.
-"""
+"""AdaLoRA initialization, scheduling, and budget accounting."""
 
 from __future__ import annotations
 
@@ -42,8 +40,13 @@ def test_identity_at_init(adapted):
 
 def test_schedule_decays_to_the_target_budget(adapted):
     model, _, targets = adapted
-    cfg = AdaLoRAConfig(total_steps=100, target_total_rank=len(targets) * 2, init_rank=8,
-                        warmup_steps=10, final_steps=10)
+    cfg = AdaLoRAConfig(
+        total_steps=100,
+        target_total_rank=len(targets) * 2,
+        init_rank=8,
+        warmup_steps=10,
+        final_steps=10,
+    )
     ctrl = AdaLoRAController(model, cfg)
     assert ctrl.budget_at(0) == ctrl.initial_budget
     assert ctrl.budget_at(cfg.total_steps) == cfg.target_total_rank
@@ -53,8 +56,14 @@ def test_schedule_decays_to_the_target_budget(adapted):
 
 def test_masking_reaches_the_budget_and_is_score_ordered(adapted):
     model, _, targets = adapted
-    cfg = AdaLoRAConfig(total_steps=20, target_total_rank=len(targets), init_rank=8,
-                        warmup_steps=0, final_steps=0, mask_interval=1)
+    cfg = AdaLoRAConfig(
+        total_steps=20,
+        target_total_rank=len(targets),
+        init_rank=8,
+        warmup_steps=0,
+        final_steps=0,
+        mask_interval=1,
+    )
     ctrl = AdaLoRAController(model, cfg)
     x = torch.randint(0, 17, (4, 8))
     for step in range(1, cfg.total_steps + 1):
@@ -64,6 +73,36 @@ def test_masking_reaches_the_budget_and_is_score_ordered(adapted):
         active = ctrl.update(step)
     assert active == cfg.target_total_rank
     assert ctrl.trainable_parameters() > 0
+
+
+def test_cost_aware_masking_nearly_saturates_parameter_budget(adapted):
+    model, _, _ = adapted
+    costs = [
+        m.base.in_features + m.base.out_features + 1
+        for m in model.modules()
+        if isinstance(m, AdaLoRALinear)
+    ]
+    target = sum(costs) * 2
+    cfg = AdaLoRAConfig(
+        total_steps=4,
+        target_total_rank=1,
+        init_rank=8,
+        warmup_steps=0,
+        final_steps=0,
+        mask_interval=1,
+        target_parameter_budget=target,
+    )
+    ctrl = AdaLoRAController(model, cfg)
+    x = torch.randint(0, 17, (4, 8))
+    for step in range(1, cfg.total_steps + 1):
+        loss = model(x).square().mean() + cfg.orth_weight * orthogonality_penalty(model)
+        model.zero_grad(set_to_none=True)
+        loss.backward()
+        ctrl.update(step)
+    used = ctrl.trainable_parameters()
+    assert used <= target
+    assert target - used < min(costs)
+    assert ctrl.parameter_budget_at(cfg.total_steps) == target
 
 
 def test_orthogonality_penalty_is_zero_for_orthonormal_factors():

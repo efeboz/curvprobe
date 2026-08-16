@@ -1,1 +1,1 @@
-"""Case study 2: DistilBERT on GLUE (E3-E5). Needs the `cs2` extra."""
+"""DistilBERT/GLUE allocation experiments; requires the ``cs2`` extra."""

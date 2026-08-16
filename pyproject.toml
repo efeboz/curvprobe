@@ -4,11 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "curvalloc"
-version = "0.1.0"
+version = "0.2.0"
 description = "Curvature-guided budget allocation for parameter-efficient fine-tuning"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["torch>=2.2", "numpy>=1.24", "scipy>=1.10"]
+
+[project.urls]
+Repository = "https://github.com/efeboz/curvprobe"
+Issues = "https://github.com/efeboz/curvprobe/issues"
 
 [project.optional-dependencies]
 report = ["plotly>=5.18"]

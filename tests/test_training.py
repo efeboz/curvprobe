@@ -1,10 +1,8 @@
-"""M0 acceptance criterion: the same command twice gives the same loss curve,
-bit-for-bit on CPU. Everything downstream (paired seeds, per-seed deltas) rests
-on this.
-"""
+"""Bitwise training reproducibility and task correctness."""
 
 from __future__ import annotations
 
+import pytest
 import torch
 from case_studies.cs1_algorithmic.tasks import build_task, make_probe_task
 
@@ -16,13 +14,18 @@ def _run(seed: int, steps: int = 12) -> list[float]:
     task = build_task("sort8")
     gen = set_determinism(seed)
     model = TinyTransformer(
-        TinyTransformerConfig(vocab_size=task.vocab_size, d_model=32, n_heads=2,
-                              n_layers=2, max_seq=task.seq_len)
+        TinyTransformerConfig(
+            vocab_size=task.vocab_size, d_model=32, n_heads=2, n_layers=2, max_seq=task.seq_len
+        )
     )
     logger = JsonlLogger(None)
-    train(model, task.stream(16, gen), task.loss,
-          TrainConfig(steps=steps, log_every=1, eval_every=0, warmup=2, seed=seed),
-          logger=logger)
+    train(
+        model,
+        task.stream(16, gen),
+        task.loss,
+        TrainConfig(steps=steps, log_every=1, eval_every=0, warmup=2, seed=seed),
+        logger=logger,
+    )
     return [r["train_loss"] for r in logger.records if "train_loss" in r]
 
 
@@ -59,17 +62,17 @@ def test_sorting_task_targets_are_sorted():
     assert torch.equal(y, torch.sort(x, dim=1).values)
 
 
+# AdaLoRA's `|w*gradw|` needs the window after backward and before the step.
+#
+# A hook on the loss tensor fires too early (grads are still None), which is
+# why the callback lives in the training loop instead.
 def test_post_backward_sees_populated_gradients():
-    """AdaLoRA's ``|w·∇w|`` needs the window after backward and before the step.
-
-    A hook on the loss tensor fires too early (grads are still None), which is
-    why the callback lives in the training loop instead.
-    """
     task = build_task("sort8")
     gen = set_determinism(0)
     model = TinyTransformer(
-        TinyTransformerConfig(vocab_size=task.vocab_size, d_model=32, n_heads=2,
-                              n_layers=2, max_seq=task.seq_len)
+        TinyTransformerConfig(
+            vocab_size=task.vocab_size, d_model=32, n_heads=2, n_layers=2, max_seq=task.seq_len
+        )
     )
     seen: list[tuple[int, bool]] = []
 
@@ -77,21 +80,53 @@ def test_post_backward_sees_populated_gradients():
         grads = [p.grad for p in m.parameters() if p.requires_grad]
         seen.append((step, all(g is not None and torch.isfinite(g).all() for g in grads)))
 
-    train(model, task.stream(8, gen), task.loss,
-          TrainConfig(steps=3, log_every=0, eval_every=0, warmup=1),
-          post_backward=check)
+    train(
+        model,
+        task.stream(8, gen),
+        task.loss,
+        TrainConfig(steps=3, log_every=0, eval_every=0, warmup=1),
+        post_backward=check,
+    )
     assert [s for s, _ in seen] == [0, 1, 2]
     assert all(ok for _, ok in seen)
 
 
+# The ProbeTask split must reproduce the training loss exactly.
 def test_probe_task_loss_matches_task_loss():
-    """The ProbeTask split must reproduce the training loss exactly."""
     task = build_task("sort8")
     probe = make_probe_task(task)
     model = TinyTransformer(
-        TinyTransformerConfig(vocab_size=task.vocab_size, d_model=32, n_heads=2,
-                              n_layers=2, max_seq=task.seq_len)
+        TinyTransformerConfig(
+            vocab_size=task.vocab_size, d_model=32, n_heads=2, n_layers=2, max_seq=task.seq_len
+        )
     ).eval()
     batch = task.sample(8, torch.Generator().manual_seed(1))
     assert torch.allclose(probe.loss(model, batch), task.loss(model, batch))
     assert probe.batch_size(batch) == 8
+
+
+# Batching the held-out set must not change the number it reports.
+def test_metrics_over_matches_a_single_equivalent_batch():
+    task = build_task("sort8")
+    model = TinyTransformer(
+        TinyTransformerConfig(
+            vocab_size=task.vocab_size, d_model=32, n_heads=2, n_layers=2, max_seq=task.seq_len
+        )
+    ).eval()
+    big = task.sample(96, torch.Generator().manual_seed(4))
+    parts = [{k: v[i : i + 32] for k, v in big.items()} for i in range(0, 96, 32)]
+
+    one = task.metrics(model, big)
+    many = task.metrics_over(model, parts)
+    assert many["accuracy"] == pytest.approx(one["accuracy"], abs=1e-9)
+    assert many["loss"] == pytest.approx(one["loss"], abs=1e-6)
+
+
+def test_eval_batches_are_fixed_by_seed():
+    task = build_task("sort8")
+    a = task.eval_batches(256, 64, seed=11)
+    b = task.eval_batches(256, 64, seed=11)
+    c = task.eval_batches(256, 64, seed=12)
+    assert len(a) == 4
+    assert all(torch.equal(x["input_ids"], y["input_ids"]) for x, y in zip(a, b, strict=True))
+    assert not torch.equal(a[0]["input_ids"], c[0]["input_ids"])

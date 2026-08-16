@@ -1,4 +1,4 @@
-"""The report must be a single self-contained file, with no external requests."""
+"""Self-contained report generation and summary statistics."""
 
 from __future__ import annotations
 
@@ -20,9 +20,16 @@ def profile(mlp):
     from curvalloc import default_lora_targets, profile_model
 
     model, task, batches = mlp
-    return profile_model(model, task, batches, signals=("gradnorm", "ggn", "newton"),
-                         blocks=default_lora_targets(model), n_probes=4,
-                         dtype=torch.float64, newton_k=4)
+    return profile_model(
+        model,
+        task,
+        batches,
+        signals=("gradnorm", "ggn", "newton"),
+        blocks=default_lora_targets(model),
+        n_probes=4,
+        dtype=torch.float64,
+        newton_k=4,
+    )
 
 
 def test_z_scores_are_centred_per_signal(profile):
@@ -43,23 +50,42 @@ def test_signal_agreement_is_a_correlation_matrix(profile):
 
 def test_report_is_self_contained(profile, tmp_path):
     runs = [
-        {"run": "a", "rule": "uniform", "signal": "ggn", "budget_frac": 1.0,
-         "budget_used": 100, "final_accuracy": 0.5, "train_seconds": 12.0},
-        {"run": "b", "rule": "twostage", "signal": "newton", "budget_frac": 0.5,
-         "budget_used": 50, "final_accuracy": 0.6, "train_seconds": 12.0},
+        {
+            "run": "a",
+            "rule": "uniform",
+            "signal": "ggn",
+            "budget_frac": 1.0,
+            "budget_used": 100,
+            "final_accuracy": 0.5,
+            "train_seconds": 12.0,
+        },
+        {
+            "run": "b",
+            "rule": "twostage",
+            "signal": "newton",
+            "budget_frac": 0.5,
+            "budget_used": 50,
+            "final_accuracy": 0.6,
+            "train_seconds": 12.0,
+        },
     ]
     verification = [{"name": "hvp_vs_dense", "value": 1e-14, "tolerance": 1e-10}]
-    out = build_report(tmp_path / "r.html", profile=profile, runs=runs,
-                       verification=verification,
-                       stability={"ggn": [(4, 0.7), (16, 0.95)]})
+    out = build_report(
+        tmp_path / "r.html",
+        profile=profile,
+        runs=runs,
+        verification=verification,
+        stability={"ggn": [(4, 0.7), (16, 0.95)]},
+    )
     html = out.read_text()
     assert html.startswith("<!doctype html>")
     assert "plotly" in html.lower()
     # No remote assets: the document must not load a script or stylesheet over the
-    # network. (URLs *inside* the inlined plotly bundle -- map-tile attributions
-    # and its logo link -- are inert unless a map trace is drawn.)
-    assert not re.search(r'<(script|link)\b[^>]*\b(src|href)\s*=\s*["\']https?://', html,
-                         flags=re.IGNORECASE)
+    # network. Map-tile attributions and the logo link inside the inlined plotly
+    # bundle are inert unless a map trace is actually drawn.)
+    assert not re.search(
+        r'<(script|link)\b[^>]*\b(src|href)\s*=\s*["\']https?://', html, flags=re.IGNORECASE
+    )
     assert "PASS" in html
     assert html.count("<h2>") >= 4
 

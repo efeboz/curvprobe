@@ -1,10 +1,4 @@
-"""A deliberately small, seeded training loop shared by both case studies.
-
-Kept in the library rather than in the case studies so that every allocation
-rule is trained by *identical* code -- the comparison in §3.4 of the plan is only
-meaningful if the optimiser, schedule and data order are bit-identical across
-methods for a given seed.
-"""
+"""Deterministic training utilities shared by the case studies."""
 
 from __future__ import annotations
 
@@ -25,11 +19,7 @@ __all__ = ["TrainConfig", "JsonlLogger", "set_determinism", "train"]
 
 
 def set_determinism(seed: int, *, strict: bool = True) -> torch.Generator:
-    """Seed every RNG this project touches; returns a torch Generator for data.
-
-    ``strict`` also forbids nondeterministic kernels, which is what makes the M0
-    acceptance test ("same loss curve twice, bit-for-bit on CPU") meaningful.
-    """
+    """Seed Python, NumPy, and PyTorch; optionally require deterministic kernels."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -55,7 +45,7 @@ class TrainConfig:
 
 
 class JsonlLogger:
-    """Append-only metric log. One JSON object per line, no buffering surprises."""
+    """Append metrics as JSON Lines while retaining them in memory."""
 
     def __init__(self, path: str | Path | None):
         self.path = Path(path) if path else None
@@ -84,8 +74,6 @@ class JsonlLogger:
 
 
 def _lr_lambda(cfg: TrainConfig) -> Callable[[int], float]:
-    """Linear warmup then cosine decay to 10% of peak."""
-
     def fn(step: int) -> float:
         if step < cfg.warmup:
             return (step + 1) / max(cfg.warmup, 1)
@@ -105,28 +93,22 @@ def train(
     post_backward: Callable[[nn.Module, int], None] | None = None,
     logger: JsonlLogger | None = None,
 ) -> JsonlLogger:
-    """AdamW over the model's trainable parameters only.
-
-    ``data`` must be an iterator yielding one batch per step; seeding it is the
-    caller's job so that data order is part of the reproducible seed.
-
-    ``post_backward(model, step)`` runs after ``loss.backward()`` and before
-    ``optimizer.step()``. That window is the only place where a method can read
-    ``|w · ∇w|`` for the current step -- AdaLoRA's importance statistic needs it,
-    and a hook on the loss tensor would fire too early.
-    """
+    """Train with AdamW; ``post_backward`` runs before each optimizer step."""
     logger = logger or JsonlLogger(None)
     params = [p for p in model.parameters() if p.requires_grad]
     if not params:
-        raise ValueError("no trainable parameters -- did injection freeze everything?")
+        raise ValueError("no trainable parameters; did injection freeze everything?")
     opt = torch.optim.AdamW(params, lr=cfg.lr, betas=cfg.betas, weight_decay=cfg.weight_decay)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, _lr_lambda(cfg))
     it = iter(data)
     t0 = time.perf_counter()
 
-    logger.log(event="start", config=asdict(cfg),
-               trainable=sum(p.numel() for p in params),
-               total=sum(p.numel() for p in model.parameters()))
+    logger.log(
+        event="start",
+        config=asdict(cfg),
+        trainable=sum(p.numel() for p in params),
+        total=sum(p.numel() for p in model.parameters()),
+    )
 
     for step in range(cfg.steps):
         model.train()
@@ -142,11 +124,13 @@ def train(
         sched.step()
 
         if cfg.log_every and (step % cfg.log_every == 0 or step == cfg.steps - 1):
-            logger.log(step=step, train_loss=float(loss.detach()),
-                       lr=sched.get_last_lr()[0], seconds=time.perf_counter() - t0)
-        if evaluate and cfg.eval_every and (
-            step % cfg.eval_every == 0 or step == cfg.steps - 1
-        ):
+            logger.log(
+                step=step,
+                train_loss=float(loss.detach()),
+                lr=sched.get_last_lr()[0],
+                seconds=time.perf_counter() - t0,
+            )
+        if evaluate and cfg.eval_every and (step % cfg.eval_every == 0 or step == cfg.steps - 1):
             model.eval()
             with torch.no_grad():
                 logger.log(step=step, **evaluate(model))

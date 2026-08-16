@@ -1,12 +1,4 @@
-"""Probe cost: curvature products per second and peak memory, by mode and size.
-
-The method has to amortise -- profiling is only worth doing if it costs a small
-fraction of the fine-tuning run it informs (target: <= 10%). This benchmark
-produces the table the README quotes, and the ``equivalent_train_steps`` column
-is the honest unit: how many optimiser steps the profile could have bought.
-
-    python benchmarks/probe_cost.py --d-models 64 128 256 --out benchmarks/probe_cost.json
-"""
+"""Benchmark curvature-product throughput, memory, and equivalent train steps."""
 
 from __future__ import annotations
 
@@ -29,15 +21,19 @@ from curvalloc import GGNOperator, HVPOperator  # noqa: E402
 from curvalloc.models import TinyTransformer, TinyTransformerConfig  # noqa: E402
 from curvalloc.training import TrainConfig, train  # noqa: E402
 
+DESCRIPTION = (
+    "Probe cost: curvature products per second and peak memory, by mode and size.\n"
+    "\n"
+    "python3 benchmarks/probe_cost.py --d-models 64 128 256 --out benchmarks/probe_cost.json"
+)
+
 
 def peak_rss_mb() -> float:
-    """Peak resident set size. ``ru_maxrss`` is bytes on macOS, kilobytes on Linux."""
     raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return raw / 1e6 if sys.platform == "darwin" else raw / 1e3
 
 
 def time_matvecs(op, n: int) -> float:
-    """Seconds per curvature-vector product, excluding one warm-up call."""
     v = {k: torch.randn_like(t) for k, t in op.params.items()}
     op.matvec(v)
     t0 = time.perf_counter()
@@ -47,18 +43,16 @@ def time_matvecs(op, n: int) -> float:
 
 
 def time_train_step(model, task, batch_size: int, n: int) -> float:
-    """Seconds per optimiser step, for the amortisation column.
-
-    Timed on a copy (training must not perturb the operator benchmarks) and after
-    a warm-up pass, since the first optimiser step of a process pays for lazy
-    kernel selection and allocator growth.
-    """
     def once(steps: int) -> float:
         clone = copy.deepcopy(model)
         gen = torch.Generator().manual_seed(0)
         t0 = time.perf_counter()
-        train(clone, task.stream(batch_size, gen), task.loss,
-              TrainConfig(steps=steps, log_every=0, eval_every=0, warmup=1))
+        train(
+            clone,
+            task.stream(batch_size, gen),
+            task.loss,
+            TrainConfig(steps=steps, log_every=0, eval_every=0, warmup=1),
+        )
         return (time.perf_counter() - t0) / steps
 
     once(max(n // 4, 2))
@@ -67,9 +61,13 @@ def time_train_step(model, task, batch_size: int, n: int) -> float:
 
 def bench_one(d_model: int, n_layers: int, args: argparse.Namespace) -> list[dict]:
     task = build_task(args.task)
-    cfg = TinyTransformerConfig(vocab_size=task.vocab_size, d_model=d_model,
-                                n_heads=max(d_model // 32, 1), n_layers=n_layers,
-                                max_seq=task.seq_len)
+    cfg = TinyTransformerConfig(
+        vocab_size=task.vocab_size,
+        d_model=d_model,
+        n_heads=max(d_model // 32, 1),
+        n_layers=n_layers,
+        max_seq=task.seq_len,
+    )
     model = TinyTransformer(cfg)
     probe = make_probe_task(task)
     gen = torch.Generator().manual_seed(0)
@@ -82,24 +80,31 @@ def bench_one(d_model: int, n_layers: int, args: argparse.Namespace) -> list[dic
         for mode in ("fwd_over_rev", "double_backward"):
             op = cls(model, probe, batches, param_names=names, mode=mode)
             per_matvec = time_matvecs(op, args.repeats)
-            rows.append({
-                "n_parameters": model.n_parameters(),
-                "d_model": d_model, "n_layers": n_layers,
-                "operator": kind, "mode": mode,
-                "seconds_per_matvec": per_matvec,
-                "matvecs_per_second": 1.0 / per_matvec,
-                "seconds_per_train_step": step_s,
-                "equivalent_train_steps": per_matvec / step_s,
-                "peak_rss_mb": peak_rss_mb(),
-            })
-            print(f"  d={d_model:4d} L={n_layers} {kind:7s} {mode:16s} "
-                  f"{1 / per_matvec:8.1f} matvec/s  = {per_matvec / step_s:5.2f} train steps")
+            rows.append(
+                {
+                    "n_parameters": model.n_parameters(),
+                    "d_model": d_model,
+                    "n_layers": n_layers,
+                    "operator": kind,
+                    "mode": mode,
+                    "seconds_per_matvec": per_matvec,
+                    "matvecs_per_second": 1.0 / per_matvec,
+                    "seconds_per_train_step": step_s,
+                    "equivalent_train_steps": per_matvec / step_s,
+                    "peak_rss_mb": peak_rss_mb(),
+                }
+            )
+            print(
+                f"  d={d_model:4d} L={n_layers} {kind:7s} {mode:16s} "
+                f"{1 / per_matvec:8.1f} matvec/s  = {per_matvec / step_s:5.2f} train steps"
+            )
     return rows
 
 
 def main(argv: list[str] | None = None) -> list[dict]:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--task", default="mod97_add")
     p.add_argument("--d-models", type=int, nargs="+", default=[64, 128, 256])
     p.add_argument("--n-layers", type=int, default=4)
@@ -116,8 +121,11 @@ def main(argv: list[str] | None = None) -> list[dict]:
 
     payload = {
         "rows": rows,
-        "env": {"torch": torch.__version__, "platform": platform.platform(),
-                "threads": torch.get_num_threads()},
+        "env": {
+            "torch": torch.__version__,
+            "platform": platform.platform(),
+            "threads": torch.get_num_threads(),
+        },
         "config": vars(args) | {"out": str(args.out)},
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)

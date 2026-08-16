@@ -1,4 +1,4 @@
-"""LoRA injection: the plan's budget must be the model's trainable count, exactly."""
+"""LoRA injection, initialization, scaling, and exact budgets."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from curvalloc import (
+    AllocationPlan,
     CurvatureProfile,
     ModuleScore,
     allocate,
@@ -29,8 +30,8 @@ def model():
     )
 
 
+# A synthetic profile over the real module set, so shapes and names are real.
 def _profile_for(model: TinyTransformer) -> CurvatureProfile:
-    """A synthetic profile over the real module set, so shapes and names are real."""
     blocks = default_lora_targets(model)
     params = dict(model.named_parameters())
     return CurvatureProfile(
@@ -79,20 +80,90 @@ def test_merge_reproduces_the_adapted_forward(model):
     assert not any(isinstance(m, LoRALinear) for m in merged.modules())
 
 
-def test_scaling_is_rank_independent(model):
-    """alpha = alpha_ratio * r keeps alpha/r constant across heterogeneous ranks.
-
-    Without this, a rank-16 module would be scaled 4x weaker than a rank-4 one and
-    every heterogeneous allocation would be confounded by the scaling alone.
-    """
+# Legacy constant mode keeps alpha/r fixed across heterogeneous ranks.
+def test_constant_scaling_is_rank_independent(model):
     profile = _profile_for(model)
-    plan = allocate(profile, budget=12_000, rule="prop", signal="ggn", r_max=32,
-                    log_scores=False)
-    inject_lora(model, plan, alpha_ratio=2.0)
+    plan = allocate(profile, budget=12_000, rule="prop", signal="ggn", r_max=32, log_scores=False)
+    inject_lora(model, plan, alpha_ratio=2.0, scaling_mode="constant")
     scalings = {m.scaling for m in model.modules() if isinstance(m, LoRALinear)}
     ranks = {m.r for m in model.modules() if isinstance(m, LoRALinear)}
     assert scalings == {2.0}
     assert len(ranks) > 1, "test needs a heterogeneous plan to be meaningful"
+
+
+def test_rank_stable_scaling_normalises_by_sqrt_rank(model):
+    profile = _profile_for(model)
+    plan = allocate(profile, budget=12_000, rule="prop", signal="ggn", r_max=32, log_scores=False)
+    inject_lora(model, plan, alpha_ratio=2.0, scaling_mode="rank_stable")
+    layers = [m for m in model.modules() if isinstance(m, LoRALinear)]
+    assert len({m.r for m in layers}) > 1
+    assert all(m.scaling * m.r**0.5 == pytest.approx(2.0) for m in layers)
+
+
+def test_rank_stable_scaling_is_the_default(model):
+    blocks = list(default_lora_targets(model))[:2]
+    plan = AllocationPlan(
+        ranks={blocks[0]: 2, blocks[1]: 8},
+        budget=1,
+        budget_used=1,
+        rule="test",
+        signal="test",
+    )
+    inject_lora(model, plan, alpha_ratio=2.0)
+    layers = [m for m in model.modules() if isinstance(m, LoRALinear)]
+    assert all(m.scaling * m.r**0.5 == pytest.approx(2.0) for m in layers)
+
+
+def test_module_initialisation_is_nested_across_rank_allocations(model):
+    profile = _profile_for(model)
+    target = profile.names[3]
+    zeros = {name: 0 for name in profile.names}
+    small = AllocationPlan(
+        ranks={**zeros, target: 2},
+        budget=10_000,
+        budget_used=0,
+        rule="test",
+        signal="test",
+    )
+    large = AllocationPlan(
+        ranks={**zeros, target: 7},
+        budget=10_000,
+        budget_used=0,
+        rule="test",
+        signal="test",
+    )
+    a = inject_lora(copy.deepcopy(model), small, seed=11)
+    b = inject_lora(copy.deepcopy(model), large, seed=11)
+    assert torch.equal(
+        dict(a.named_modules())[target].lora_A,
+        dict(b.named_modules())[target].lora_A[:2],
+    )
+
+
+def test_module_initialisation_does_not_depend_on_other_active_modules(model):
+    profile = _profile_for(model)
+    first, target = profile.names[0], profile.names[3]
+    base = {name: 0 for name in profile.names}
+    alone = AllocationPlan(
+        ranks={**base, target: 4},
+        budget=10_000,
+        budget_used=0,
+        rule="test",
+        signal="test",
+    )
+    with_earlier = AllocationPlan(
+        ranks={**base, first: 5, target: 4},
+        budget=10_000,
+        budget_used=0,
+        rule="test",
+        signal="test",
+    )
+    a = inject_lora(copy.deepcopy(model), alone, seed=11)
+    b = inject_lora(copy.deepcopy(model), with_earlier, seed=11)
+    assert torch.equal(
+        dict(a.named_modules())[target].lora_A,
+        dict(b.named_modules())[target].lora_A,
+    )
 
 
 def test_rank_zero_modules_are_left_untouched(model):

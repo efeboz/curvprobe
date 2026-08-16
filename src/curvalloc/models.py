@@ -1,12 +1,4 @@
-"""A small decoder-only transformer used as the dense-verifiable testbed.
-
-Attention is written out explicitly rather than via
-``scaled_dot_product_attention``: the fused kernels have uneven double-backward
-and ``torch.func`` coverage, and at 1-4M parameters their speed is irrelevant.
-Module names are chosen so that ``default_lora_targets`` yields exactly the eight
-LoRA-targetable matrices per layer used throughout the experiments:
-``blocks.{i}.attn.{q,k,v,o}_proj`` and ``blocks.{i}.mlp.{fc_in,fc_out}``.
-"""
+"""Small decoder-only transformer used for dense verification."""
 
 from __future__ import annotations
 
@@ -77,9 +69,8 @@ class MLP(nn.Module):
         return self.dropout(self.fc_out(torch.nn.functional.gelu(self.fc_in(x))))
 
 
+# Pre-LN residual block.
 class Block(nn.Module):
-    """Pre-LN residual block."""
-
     def __init__(self, cfg: TinyTransformerConfig):
         super().__init__()
         self.ln1 = nn.LayerNorm(cfg.d_model)

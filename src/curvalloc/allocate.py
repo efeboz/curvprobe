@@ -1,22 +1,4 @@
-"""Turn a :class:`~curvalloc.profile.CurvatureProfile` into a rank allocation.
-
-Budget model: LoRA on a ``d_out × d_in`` matrix at rank ``r`` costs
-``r · (d_in + d_out)`` trainable parameters. Every rule receives the same total
-budget ``B``, so comparisons are matched by construction.
-
-Rules
------
-``uniform``      equal rank everywhere -- the baseline.
-``prop``         rank ∝ score.
-``topmass``      greedy knapsack on a per-module spectral decay.
-``twostage``     flagship: ``newton`` gain says *where*, K-FAC spectra say *how much*.
-``layerselect``  no LoRA -- unfreeze whole modules in score order.
-``random``       control: ranks drawn at random, budget-matched.
-
-The random-*permutation* control (:func:`permute_ranks`) reuses a plan's exact
-rank multiset and shuffles it across modules. It is the ablation that separates
-"informed placement" from "the shape of the rank distribution".
-"""
+"""Allocate a fixed trainable-parameter budget from a curvature profile."""
 
 from __future__ import annotations
 
@@ -35,17 +17,24 @@ __all__ = [
     "RULES",
     "allocate",
     "uniform_budget",
+    "uniform_rank_cap",
     "plan_cost",
     "permute_ranks",
 ]
 
-RULES: tuple[str, ...] = ("uniform", "prop", "topmass", "twostage", "layerselect", "random")
+RULES: tuple[str, ...] = (
+    "uniform",
+    "prop",
+    "topmass",
+    "twostage",
+    "rankgain",
+    "layerselect",
+    "random",
+)
 
 
 @dataclass
 class AllocationPlan:
-    """Rank per module (0 = module gets no adapter), or a set of unfrozen modules."""
-
     ranks: dict[str, int]
     budget: int
     budget_used: int
@@ -78,16 +67,22 @@ class AllocationPlan:
         )
 
 
-# ---------------------------------------------------------------- budgeting
-
-
 def _cost(m: ModuleScore) -> int:
     return m.lora_cost_per_rank()
 
 
 def uniform_budget(profile: CurvatureProfile, rank: int) -> int:
-    """Budget of uniform rank ``rank`` over all modules -- the canonical ``B``."""
+    """Return the LoRA parameter budget for uniform ``rank``."""
     return rank * sum(_cost(m) for m in profile.modules)
+
+
+def uniform_rank_cap(profile: CurvatureProfile, budget: int, multiplier: int = 4) -> int:
+    """Cap concentration relative to the uniform rank affordable at ``budget``."""
+    if multiplier < 1:
+        raise ValueError("multiplier must be >= 1")
+    per_round = sum(_cost(m) for m in profile.modules)
+    uniform_rank = budget // per_round if per_round else 0
+    return multiplier * max(uniform_rank, 1)
 
 
 def plan_cost(profile: CurvatureProfile, ranks: dict[str, int]) -> int:
@@ -102,11 +97,6 @@ def _fit_budget(
     r_max: int,
     priority: dict[str, float],
 ) -> dict[str, int]:
-    """Clip to ``[r_min, r_max]``, then add/remove single ranks until ``B`` binds.
-
-    Removals hit the lowest-priority module first, additions the highest; ties
-    break on module name so the result is a deterministic function of its inputs.
-    """
     ranks = {m: min(max(r, r_min), r_max) for m, r in ranks.items()}
     order_up = sorted(ranks, key=lambda m: (-priority[m], m))
     order_down = sorted(ranks, key=lambda m: (priority[m], m))
@@ -133,14 +123,7 @@ def _fit_budget(
 
 
 def _positive(scores: dict[str, float], *, log: bool, floor_rel: float = 1e-6) -> dict[str, float]:
-    """Map raw scores to non-negative weights.
-
-    Curvature traces span orders of magnitude and can be negative (the Hessian is
-    indefinite near a pretrained optimum), so scores are floored at
-    ``floor_rel · max`` before an optional log compression. After the log the
-    weights live in ``[0, log(1/floor_rel)]``, which keeps ``prop`` from handing
-    the whole budget to a single outlier module.
-    """
+    """Floor signed scores and optionally log-compress their dynamic range."""
     hi = max(scores.values())
     if hi <= 0:
         return {m: 1.0 for m in scores}  # degenerate signal -> uniform
@@ -149,9 +132,6 @@ def _positive(scores: dict[str, float], *, log: bool, floor_rel: float = 1e-6) -
     if not log:
         return clipped
     return {m: math.log(s / floor) for m, s in clipped.items()}
-
-
-# -------------------------------------------------------------------- rules
 
 
 def _rule_uniform(profile: CurvatureProfile, budget: int, r_min: int, r_max: int) -> dict[str, int]:
@@ -174,12 +154,6 @@ def _rule_prop(
 
 
 def _rank_shape(seq: Sequence[float] | None, r_max: int) -> list[float]:
-    """Normalised marginal value of ranks 1..r_max, first entry 1.
-
-    ``seq`` short of ``r_max`` is extended by a 1/r tail; this only matters when
-    the profile stored fewer spectrum entries than ``r_max``, and it keeps the
-    sequence strictly decreasing so the knapsack stays greedy-optimal.
-    """
     if r_max <= 0:
         return []  # no rank is affordable; the knapsack will allocate nothing
     if not seq:
@@ -193,15 +167,6 @@ def _rank_shape(seq: Sequence[float] | None, r_max: int) -> list[float]:
 
 
 def _decay(mod: ModuleScore, signal: str, r_max: int) -> list[float]:
-    """Marginal value of ranks 1..r_max for one module, scaled by its score.
-
-    Spectrum preference order:
-      1. K-FAC Kronecker spectrum -- the only sequence whose ``r``-th entry really
-         is the value of the ``r``-th rank-one weight-space direction;
-      2. block-Hessian Ritz values -- a proxy: eigenvectors of ``H_mm`` reshape to
-         generically full-rank matrices, so ``λ_r`` is not the value of rank ``r``;
-      3. a bare 1/r decay when no spectrum was profiled.
-    """
     base = max(mod.scores.get(signal, 0.0), 0.0)
     return [base * s for s in _rank_shape(mod.kfac_spectrum or mod.top_eigs, r_max)]
 
@@ -213,7 +178,6 @@ def _greedy_knapsack(
     r_min: int,
     r_max: int,
 ) -> dict[str, int]:
-    """Repeatedly grant +1 rank to the best value-per-parameter module."""
     costs = {m.name: _cost(m) for m in profile.modules}
     ranks = {m: r_min for m in costs}
     total = sum(costs[m] * r_min for m in costs)
@@ -253,14 +217,11 @@ def _rule_twostage(
     gain_signal: str = "newton",
     log: bool,
 ) -> dict[str, int]:
-    """Gain sets the level per module, the Kronecker spectrum sets the decay.
-
-    ``value_m(r) = w_m · σ_m(r)/σ_m(1)`` with ``w_m`` the normalised block Newton
-    gain and ``σ_m`` the K-FAC spectrum. The two factors answer different
-    questions -- *where* budget removes the most loss, and *how many* rank-one
-    directions in that module are worth paying for -- and neither alone is a
-    complete rank rule.
-    """
+    if gain_signal == "newton" and profile.meta.get("newton_complete") is False:
+        raise ValueError(
+            "twostage cannot allocate from an incomplete Newton shortlist; "
+            "profile every block or use rankgain/kfac_gain"
+        )
     gains = _positive(profile.vector(gain_signal), log=log)
     total_gain = sum(gains.values()) or 1.0
     value: dict[str, list[float]] = {}
@@ -268,6 +229,21 @@ def _rule_twostage(
         w = gains[mod.name] / total_gain
         shape = _rank_shape(mod.kfac_spectrum, r_max)
         value[mod.name] = [w * s for s in shape]
+    return _greedy_knapsack(profile, budget, value, r_min, r_max)
+
+
+def _rule_rankgain(
+    profile: CurvatureProfile, budget: int, r_min: int, r_max: int
+) -> dict[str, int]:
+    missing = [m.name for m in profile.modules if not m.kfac_gain_spectrum]
+    if missing:
+        raise ValueError(
+            "rankgain requires a profile containing `kfac_gain`; "
+            f"missing spectra for {missing[:3]}{'...' if len(missing) > 3 else ''}"
+        )
+    value = {
+        m.name: [max(float(v), 0.0) for v in m.kfac_gain_spectrum[:r_max]] for m in profile.modules
+    }
     return _greedy_knapsack(profile, budget, value, r_min, r_max)
 
 
@@ -283,15 +259,7 @@ def _rule_random(
     return _fit_budget(ranks, costs, budget, r_min, r_max, w)
 
 
-def _rule_layerselect(
-    profile: CurvatureProfile, budget: int, signal: str
-) -> tuple[list[str], int]:
-    """Unfreeze whole modules in descending score order until ``B`` is reached.
-
-    Full fine-tuning of a module costs its full parameter count, so this consumes
-    budget far faster than LoRA; the comparison is deliberately at matched
-    *trainable parameters*, not matched module count.
-    """
+def _rule_layerselect(profile: CurvatureProfile, budget: int, signal: str) -> tuple[list[str], int]:
     order = sorted(profile.modules, key=lambda m: (-m.scores.get(signal, 0.0), m.name))
     chosen, used = [], 0
     for mod in order:
@@ -300,9 +268,6 @@ def _rule_layerselect(
         chosen.append(mod.name)
         used += mod.n_params
     return chosen, used
-
-
-# --------------------------------------------------------------- public API
 
 
 def allocate(
@@ -316,7 +281,7 @@ def allocate(
     log_scores: bool = True,
     seed: int = 0,
 ) -> AllocationPlan:
-    """Distribute ``budget`` trainable parameters over the profiled modules."""
+    """Allocate ``budget`` trainable parameters using one registered rule."""
     if rule not in RULES:
         raise ValueError(f"unknown rule {rule!r}; known: {RULES}")
     if r_max < r_min:
@@ -331,6 +296,8 @@ def allocate(
         ranks = _rule_topmass(profile, budget, signal, r_min, r_max)
     elif rule == "twostage":
         ranks = _rule_twostage(profile, budget, r_min, r_max, gain_signal=signal, log=log_scores)
+    elif rule == "rankgain":
+        ranks = _rule_rankgain(profile, budget, r_min, r_max)
     elif rule == "random":
         ranks = _rule_random(profile, budget, r_min, r_max, seed)
     else:  # layerselect
@@ -363,15 +330,7 @@ def permute_ranks(
     seed: int = 0,
     within_cost_class: bool = True,
 ) -> AllocationPlan:
-    """Shuffle a plan's rank multiset across modules -- the placement control.
-
-    ``within_cost_class=True`` permutes only among modules with the same
-    ``d_in + d_out``, which preserves ``budget_used`` exactly; a global shuffle
-    would silently change the budget and break the matched comparison. Modules
-    alone in their cost class keep their rank, so the control is weaker when the
-    architecture has few repeated shapes -- ``meta["permuted_fraction"]`` records
-    how much was actually shuffled.
-    """
+    """Shuffle ranks within equal-cost classes to isolate placement value."""
     rng = random.Random(seed)
     classes: dict[int, list[str]] = {}
     for mod in profile.modules:
@@ -396,18 +355,20 @@ def permute_ranks(
         budget_used=plan_cost(profile, ranks),
         rule=f"{plan.rule}+permuted",
         signal=plan.signal,
-        meta={**plan.meta, "permute_seed": seed,
-              "permuted_fraction": permuted / max(len(ranks), 1)},
+        meta={
+            **plan.meta,
+            "permute_seed": seed,
+            "permuted_fraction": permuted / max(len(ranks), 1),
+        },
     )
 
 
 def budget_fractions(base: int, fractions: Iterable[float] = (1.0, 0.5, 0.25)) -> list[int]:
-    """Canonical budget sweep ``B, B/2, B/4``."""
     return [int(round(base * f)) for f in fractions]
 
 
 def spearman(a: Sequence[float], b: Sequence[float]) -> float:
-    """Spearman rank correlation -- the go/no-go statistic for signal agreement (P1)."""
+    """Return Spearman's rank correlation with average ranks for ties."""
     if len(a) != len(b) or len(a) < 2:
         raise ValueError("need two equal-length sequences of length >= 2")
 

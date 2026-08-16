@@ -5,11 +5,21 @@ build/
 dist/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 .venv/
+.coverage*
+htmlcov/
+.DS_Store
+.private/
+.claude/
 
-# experiment outputs: metadata is checked in explicitly, artifacts are not
-runs/**/*.pt
-runs/**/*.npz
+# Generated experiment artifacts. Curated summaries live in results/.
+runs/
 profiles/
 reports/
 data/
+benchmarks/*.json
+
+# Private research notes are intentionally not part of the public repository.
+report*.md
+curvature_guided_peft_plan_*.md

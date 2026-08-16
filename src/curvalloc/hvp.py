@@ -1,25 +1,4 @@
-"""Matrix-free curvature operators: Hessian and Gauss-Newton vector products.
-
-Two independent implementations of each operator are kept on purpose:
-
-* ``fwd_over_rev`` -- ``torch.func.jvp`` of ``torch.func.grad`` (Hessian), and
-  JVP/VJP sandwiching of the criterion Hessian (GGN). Cheapest and the default.
-* ``double_backward`` -- classic ``autograd.grad`` of a gradient-vector inner
-  product (Hessian), and the double-VJP R-operator (GGN).
-
-They exercise disjoint autograd machinery, so agreement between them is a
-non-trivial correctness signal (verification rung 5, ``tests/test_hvp.py``).
-
-Conventions
------------
-* Loss over the probe set is the batch-size-weighted mean of per-batch losses,
-  so the operator is invariant to how the probe set is chopped into batches.
-* The operator owns a private ``eval()`` copy of the model at the requested
-  device/dtype: probes must be deterministic (no dropout) and verification runs
-  in float64 on CPU while training may live on MPS/CUDA.
-* Curvature is always taken w.r.t. the pretrained weights, never w.r.t. LoRA
-  factors -- at LoRA init (B=0) the curvature in (A, B) is degenerate.
-"""
+"""Matrix-free Hessian and generalized Gauss--Newton operators."""
 
 from __future__ import annotations
 
@@ -40,7 +19,6 @@ Mode = str  # "fwd_over_rev" | "double_backward"
 
 
 def to_device(obj: Any, device: torch.device | str, dtype: torch.dtype | None = None) -> Any:
-    """Recursively move a batch to ``device``; cast only floating-point tensors."""
     if torch.is_tensor(obj):
         if dtype is not None and obj.is_floating_point():
             return obj.to(device=device, dtype=dtype)
@@ -53,7 +31,6 @@ def to_device(obj: Any, device: torch.device | str, dtype: torch.dtype | None = 
 
 
 def _default_batch_size(batch: Any) -> int:
-    """First dimension of the first tensor found, depth-first."""
     if torch.is_tensor(batch):
         return batch.shape[0]
     if isinstance(batch, dict):
@@ -63,19 +40,17 @@ def _default_batch_size(batch: Any) -> int:
     raise TypeError(f"cannot infer batch size from {type(batch)!r}; pass ProbeTask.batch_size")
 
 
+# Split of the loss into a network map and a criterion.
+#
+# The split is what makes the Gauss-Newton matrix expressible: with
+# `L(theta) = c(f(theta))`, `G = J_f^T grad^2 c J_f` is PSD whenever `c` is convex in
+# its argument (true for cross-entropy and squared error), whereas the full
+# Hessian `H = G + sum_i dc/df_i grad^2f_i` need not be.
+#
+# `criterion` must reduce over the batch by *mean*, so that batches of
+# different sizes can be reweighted consistently.
 @dataclass(frozen=True)
 class ProbeTask:
-    """Split of the loss into a network map and a criterion.
-
-    The split is what makes the Gauss-Newton matrix expressible: with
-    ``L(θ) = c(f(θ))``, ``G = J_f^T ∇²c J_f`` is PSD whenever ``c`` is convex in
-    its argument (true for cross-entropy and squared error), whereas the full
-    Hessian ``H = G + Σ_i ∂c/∂f_i ∇²f_i`` need not be.
-
-    ``criterion`` must reduce over the batch by *mean*, so that batches of
-    different sizes can be reweighted consistently.
-    """
-
     outputs: Callable[[nn.Module, Any], Tensor]
     criterion: Callable[[Tensor, Any], Tensor]
     batch_size: Callable[[Any], int] = _default_batch_size
@@ -84,9 +59,8 @@ class ProbeTask:
         return self.criterion(self.outputs(model, batch), batch)
 
 
+# Adapter exposing `task.outputs` as a `forward` for `functional_call`.
 class _OutputModule(nn.Module):
-    """Adapter exposing ``task.outputs`` as a ``forward`` for ``functional_call``."""
-
     def __init__(self, model: nn.Module, outputs: Callable[[nn.Module, Any], Tensor]):
         super().__init__()
         self.model = model
@@ -103,23 +77,16 @@ class _OperatorStats:
     seconds: float = 0.0
 
 
+# Base class holding the probe set, the parameter subset, and both AD paths.
+#
+# param_names restricts the operator's coordinates. That is exact, not an
+# approximation: the result is the corresponding principal submatrix, with the
+# other parameters held fixed. Defaults to every parameter requiring grad.
+#
+# copy_model=True (default) gives the operator a private copy, so constructing
+# one never touches the caller's weights or requires_grad flags. False saves the
+# copy but rewrites those flags in place.
 class CurvatureOperator:
-    """Base class holding the probe set, the parameter subset, and both AD paths.
-
-    Parameters
-    ----------
-    param_names
-        Coordinates of the operator. Restricting to a subset is exact: the result
-        is the corresponding principal submatrix of the full curvature matrix,
-        with the remaining parameters held fixed. Defaults to every parameter
-        that requires grad.
-    copy_model
-        Default ``True``: the operator owns a private copy, so constructing one
-        never touches the caller's weights or ``requires_grad`` flags. Setting it
-        ``False`` saves the copy but *does* rewrite those flags in place -- only
-        do so when the caller's model is disposable.
-    """
-
     _PREFIX = "model."
 
     def __init__(
@@ -141,8 +108,9 @@ class CurvatureOperator:
 
         self.task = task
         self.mode = mode
-        self.device = (torch.device(device) if device is not None
-                       else next(model.parameters()).device)
+        self.device = (
+            torch.device(device) if device is not None else next(model.parameters()).device
+        )
         self.dtype = dtype
         self.stats = _OperatorStats()
 
@@ -177,16 +145,14 @@ class CurvatureOperator:
 
         self._grad_cache: ParamVector | None = None
 
-    # ---------------------------------------------------------------- basics
-
+    # Current expansion point (detached view of the free parameters).
     @property
     def params(self) -> ParamVector:
-        """Current expansion point (detached view of the free parameters)."""
         return {n: p.detach() for n, p in zip(self.param_names, self._leaves, strict=True)}
 
+    # The free parameters as autograd leaves, in `param_names` order.
     @property
     def leaves(self) -> list[Tensor]:
-        """The free parameters as autograd leaves, in ``param_names`` order."""
         return self._leaves
 
     @property
@@ -200,8 +166,6 @@ class CurvatureOperator:
     def zeros(self) -> ParamVector:
         return pv.zeros_like(self.params)
 
-    # ------------------------------------------------------------- functional
-
     def _fmodel_outputs(self, params: ParamVector, batch: Any) -> Tensor:
         state = dict(self._fixed_state)
         state.update({self._PREFIX + k: v for k, v in params.items()})
@@ -210,20 +174,19 @@ class CurvatureOperator:
     def _fmodel_loss(self, params: ParamVector, batch: Any) -> Tensor:
         return self.task.criterion(self._fmodel_outputs(params, batch), batch)
 
+    # Probe-set loss at the current expansion point.
     def loss(self) -> Tensor:
-        """Probe-set loss at the current expansion point."""
         with torch.no_grad():
             total = torch.zeros((), device=self.device, dtype=self.dtype or torch.float32)
             for w, batch in zip(self.batch_weights, self.batches, strict=True):
                 total = total + w * self.task.loss(self.model, batch)
         return total
 
+    # Differentiable probe-set loss as a function of the free parameters.
+    #
+    # The entry point for every reference check in verify
+    # (dense Hessian, finite differences, complex step).
     def loss_at(self, params: ParamVector) -> Tensor:
-        """Differentiable probe-set loss as a function of the free parameters.
-
-        The entry point for every reference check in :mod:`curvalloc.verify`
-        (dense Hessian, finite differences, complex step).
-        """
         total = None
         for w, batch in zip(self.batch_weights, self.batches, strict=True):
             term = w * self._fmodel_loss(params, batch)
@@ -231,8 +194,8 @@ class CurvatureOperator:
         assert total is not None
         return total
 
+    # gradL over the probe set, cached (the probe set and weights are fixed).
     def gradient(self, *, refresh: bool = False) -> ParamVector:
-        """∇L over the probe set, cached (the probe set and weights are fixed)."""
         if self._grad_cache is not None and not refresh:
             return self._grad_cache
         acc = self.zeros()
@@ -246,10 +209,8 @@ class CurvatureOperator:
         self._grad_cache = acc
         return acc
 
-    # --------------------------------------------------------------- matvec
-
+    # Curvature-vector product accumulated over the probe set.
     def matvec(self, v: ParamVector) -> ParamVector:
-        """Curvature-vector product accumulated over the probe set."""
         acc = self.zeros()
         for w, batch in zip(self.batch_weights, self.batches, strict=True):
             out = self._batch_matvec(v, batch)
@@ -261,17 +222,16 @@ class CurvatureOperator:
     def _batch_matvec(self, v: ParamVector, batch: Any) -> ParamVector:
         raise NotImplementedError
 
+    # Product with the principal submatrix indexed by `names`.
+    #
+    # `v` is projected onto the block before and after the product, so the
+    # result is `P_m C P_m v`, exactly the block used by every block score.
     def block_matvec(self, v: ParamVector, names: Sequence[str]) -> ParamVector:
-        """Product with the principal submatrix indexed by ``names``.
-
-        ``v`` is projected onto the block before and after the product, so the
-        result is ``P_m C P_m v`` -- exactly the block used by every block score.
-        """
         vr = pv.restrict(v, names)
         return pv.restrict(self.matvec(vr), names)
 
+    # Flat-vector view of the block operator, for Lanczos and dense checks.
     def block_operator(self, names: Sequence[str]) -> Callable[[Tensor], Tensor]:
-        """Flat-vector view of the block operator, for Lanczos and dense checks."""
         template = self.params
         names = list(names)
 
@@ -281,18 +241,17 @@ class CurvatureOperator:
 
         return matvec
 
+    # <v_m, (C v)_m> for every block, from a *single* curvature-vector product.
+    #
+    # For a probe with independent zero-mean entries the cross-block terms
+    # `v_m^T C_{mm'} v_{m'}` vanish in expectation, so this is an unbiased
+    # estimate of `tr(C_mm)` for all blocks at once, at the price of extra
+    # variance from those cross terms. Pass a block-supported `v` (see
+    # hutchinson_trace with `isolate=True`) to
+    # remove them at `n_blocks` times the cost.
     def quadratic_forms(
         self, v: ParamVector, blocks: dict[str, Sequence[str]]
     ) -> dict[str, Tensor]:
-        """⟨v_m, (C v)_m⟩ for every block, from a *single* curvature-vector product.
-
-        For a probe with independent zero-mean entries the cross-block terms
-        ``v_m^T C_{mm'} v_{m'}`` vanish in expectation, so this is an unbiased
-        estimate of ``tr(C_mm)`` for all blocks at once -- at the price of extra
-        variance from those cross terms. Pass a block-supported ``v`` (see
-        :func:`curvalloc.estimators.hutchinson_trace` with ``isolate=True``) to
-        remove them at ``n_blocks`` times the cost.
-        """
         cv = self.matvec(v)
         return {
             m: torch.stack([(v[n] * cv[n]).sum() for n in names]).sum()
@@ -300,9 +259,8 @@ class CurvatureOperator:
         }
 
 
+# `v -> grad^2 L v` for the probe-set loss.
 class HVPOperator(CurvatureOperator):
-    """``v ↦ ∇²L v`` for the probe-set loss."""
-
     def _batch_matvec(self, v: ParamVector, batch: Any) -> ParamVector:
         if self.mode == "fwd_over_rev":
             return self._hvp_fwd_over_rev(v, batch)
@@ -333,15 +291,13 @@ class HVPOperator(CurvatureOperator):
         }
 
 
+# `v -> J^T grad^2 c J v`: the generalised Gauss-Newton matrix.
+#
+# PSD by construction for convex criteria, which makes it the safe default for
+# allocation (raw Hessian traces go negative near a non-convex pretrained
+# optimum) and the only sound choice for the damped-inverse gain score.
+# For cross-entropy with softmax outputs this coincides with the Fisher.
 class GGNOperator(CurvatureOperator):
-    """``v ↦ J^T ∇²c J v`` -- the generalised Gauss-Newton matrix.
-
-    PSD by construction for convex criteria, which makes it the safe default for
-    allocation (raw Hessian traces go negative near a non-convex pretrained
-    optimum) and the only sound choice for the damped-inverse gain score.
-    For cross-entropy with softmax outputs this coincides with the Fisher.
-    """
-
     def _batch_matvec(self, v: ParamVector, batch: Any) -> ParamVector:
         if self.mode == "fwd_over_rev":
             return self._ggn_fwd_over_rev(v, batch)
@@ -361,11 +317,12 @@ class GGNOperator(CurvatureOperator):
         return vjp_fn(hjv)[0]
 
     def _ggn_double_backward(self, v: ParamVector, batch: Any) -> ParamVector:
-        # R-operator by double VJP: g(u) = J^T u is linear in u, so d(g·v)/du = J v.
+        # R-operator by double VJP: g(u) = J^T u is linear in u, so d(g*v)/du = J v.
         out = self.task.outputs(self.model, batch)
         u = torch.zeros_like(out, requires_grad=True)
-        jt_u = torch.autograd.grad(out, self._leaves, grad_outputs=u, create_graph=True,
-                                   allow_unused=True)
+        jt_u = torch.autograd.grad(
+            out, self._leaves, grad_outputs=u, create_graph=True, allow_unused=True
+        )
         gv = None
         for name, g in zip(self.param_names, jt_u, strict=True):
             if g is None:
@@ -387,8 +344,8 @@ class GGNOperator(CurvatureOperator):
         }
 
 
+# `kind` in {"hessian", "ggn"}.
 def make_operator(kind: str, *args: Any, **kwargs: Any) -> CurvatureOperator:
-    """``kind`` in {"hessian", "ggn"}."""
     if kind == "hessian":
         return HVPOperator(*args, **kwargs)
     if kind == "ggn":
@@ -396,11 +353,10 @@ def make_operator(kind: str, *args: Any, **kwargs: Any) -> CurvatureOperator:
     raise ValueError(f"unknown operator kind {kind!r}")
 
 
+# Blocks = the weight matrix of every non-embedding `nn.Linear`.
+#
+# Returns `module name -> parameter names` in a deterministic order.
 def default_lora_targets(model: nn.Module, *, include_bias: bool = False) -> dict[str, list[str]]:
-    """Blocks = the weight matrix of every non-embedding ``nn.Linear``.
-
-    Returns ``module name -> parameter names`` in a deterministic order.
-    """
     blocks: dict[str, list[str]] = {}
     for name, mod in model.named_modules():
         if not isinstance(mod, nn.Linear):

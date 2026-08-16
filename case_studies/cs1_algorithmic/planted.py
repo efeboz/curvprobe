@@ -1,38 +1,4 @@
-"""Planted-sensitivity benchmark: the pipeline's pass/fail gate (prediction P2).
-
-Take a converged model, plant a change whose correct fix is a module we know in
-advance, and ask the profiler to find that module. The recovery budget is far too
-small to retrain everything, so a misrouted allocation cannot be rescued by
-optimisation.
-
-    profiler passes iff  argmax_m score_m == the expected module
-    allocator passes iff twostage routes >= 60% of the budget to it
-
-Two families of planted change, and the distinction turned out to matter:
-
-**Task-level (primary).** Rename the tokens on one side of the task and leave the
-weights alone. A relabelling of the answer tokens is fixed exactly by ``P @
-unembed``; a relabelling of the input tokens is fixed exactly by ``tok_emb[perm]``.
-The expected module is a property of the task, not a guess, so this is a fair
-test of the profiler.
-
-**Weight-level (secondary, and a weaker test).** Damage one weight matrix
-directly. This is what the benchmark did first, and it fails: measured top-1
-rates of 0.17-0.25. The reason is not estimator noise. The recovery delta for a
-row permutation (``PW - W``) or additive noise is generically full-rank, so a
-low-rank adapter on the damaged module is not even the best available repair and
-distributed compensation through neighbouring modules can legitimately win. The
-variants are kept because "which module did we break" is still a useful
-diagnostic, but they are reported separately and do not gate P2.
-
-Caveat that applies to both: a planted change manufactures a large local
-gradient, so ``gradnorm`` usually finds it too. This validates the pipeline, not
-the superiority of second-order signals. That question belongs to P1 (signal
-disagreement) and P3 (matched-budget quality).
-
-    python case_studies/cs1_algorithmic/planted.py --variant label_permute --trials 20
-    python case_studies/cs1_algorithmic/planted.py --family weight --variant noise
-"""
+"""Planted changes with known target modules for end-to-end validation."""
 
 from __future__ import annotations
 
@@ -60,7 +26,13 @@ from curvalloc import (  # noqa: E402
 )
 from curvalloc.models import TinyTransformer, TinyTransformerConfig  # noqa: E402
 
-#: Relabelling side keyed by variant name, and the module each one implicates.
+DESCRIPTION = (
+    "Planted-sensitivity benchmark: the pipeline's pass/fail gate (prediction P2).\n"
+    "\n"
+    "python3 case_studies/cs1_algorithmic/planted.py --variant label_permute --trials 20\n"
+    "python3 case_studies/cs1_algorithmic/planted.py --family weight --variant noise"
+)
+
 TASK_VARIANTS = {"label_permute": "target", "input_permute": "input"}
 WEIGHT_VARIANTS = ("noise", "permute_rows", "scale")
 
@@ -78,23 +50,22 @@ class TrialResult:
     budget_fraction: dict[str, float]
     accuracy_before: float
     accuracy_after: float
-    #: rank granted to the expected module, as a fraction of ``r_max``.
     rank_saturation: dict[str, float] = field(default_factory=dict)
-    #: budget share the expected module would take at ``r_max``. The
+    #: budget share the expected module would take at `r_max`. The
     #: preregistered 60% criterion is unreachable whenever this is below 0.6,
     #: no matter how well the allocator ranks modules.
     max_budget_share: float = 0.0
     notes: dict[str, str] = field(default_factory=dict)
 
 
-def corrupt_module(model: torch.nn.Module, name: str, kind: str, scale: float,
-                   generator: torch.Generator) -> None:
-    """Damage one weight matrix in place (weight-level family only).
-
-    ``noise``        add N(0, (scale * RMS(W))^2), a smooth calibrated perturbation.
-    ``permute_rows`` shuffle output rows: destroys structure, preserves norm.
-    ``scale``        multiply by ``scale``: changes magnitude, not direction.
-    """
+# Damage one weight matrix in place (weight-level family only).
+#
+# `noise`        add N(0, (scale * RMS(W))^2), a smooth calibrated perturbation.
+# `permute_rows` shuffle output rows: destroys structure, preserves norm.
+# `scale`        multiply by `scale`: changes magnitude, not direction.
+def corrupt_module(
+    model: torch.nn.Module, name: str, kind: str, scale: float, generator: torch.Generator
+) -> None:
     weight = dict(model.named_modules())[name].weight
     with torch.no_grad():
         if kind == "noise":
@@ -115,33 +86,46 @@ def _load(ckpt: Path) -> TinyTransformer:
     return model.eval()
 
 
+# LoRA targets, optionally plus the token embedding.
+#
+# `input_permute` expects the embedding to win, and `nn.Embedding` is not an
+# `nn.Linear` so `default_lora_targets` skips it. Scoring a weight block is
+# architecture-agnostic, so we can profile it; only `inject_lora` would balk,
+# and this benchmark never injects.
 def _blocks(model: TinyTransformer, include_embedding: bool) -> dict[str, list[str]]:
-    """LoRA targets, optionally plus the token embedding.
-
-    ``input_permute`` expects the embedding to win, and ``nn.Embedding`` is not an
-    ``nn.Linear`` so ``default_lora_targets`` skips it. Scoring a weight block is
-    architecture-agnostic, so we can profile it; only ``inject_lora`` would balk,
-    and this benchmark never injects.
-    """
     blocks = default_lora_targets(model)
     if include_embedding:
         blocks["tok_emb"] = ["tok_emb.weight"]
     return blocks
 
 
-def _score_trial(args, base_args, model, probe_source_task, expected: str,
-                 trial: int, acc_before: float, acc_after: float,
-                 include_embedding: bool, notes: dict[str, str]) -> TrialResult:
-    """Profile, rank the blocks, and check where a matched budget would go."""
+# Profile, rank the blocks, and check where a matched budget would go.
+def _score_trial(
+    args,
+    base_args,
+    model,
+    probe_source_task,
+    expected: str,
+    trial: int,
+    acc_before: float,
+    acc_after: float,
+    include_embedding: bool,
+    notes: dict[str, str],
+) -> TrialResult:
     probe_gen = torch.Generator().manual_seed(20_000 + trial)
     n_batches = max(1, args.probe_examples // args.probe_batch)
     batches = [probe_source_task.sample(args.probe_batch, probe_gen) for _ in range(n_batches)]
     blocks = _blocks(model, include_embedding)
 
     profile = profile_model(
-        model, make_probe_task(probe_source_task), batches,
-        signals=tuple(args.signals), blocks=blocks,
-        n_probes=args.n_probes, seed=trial, isolate=args.isolate,
+        model,
+        make_probe_task(probe_source_task),
+        batches,
+        signals=tuple(args.signals),
+        blocks=blocks,
+        n_probes=args.n_probes,
+        seed=trial,
+        isolate=args.isolate,
     )
 
     top1, expected_rank = {}, {}
@@ -163,16 +147,22 @@ def _score_trial(args, base_args, model, probe_source_task, expected: str,
         rank_saturation[rule] = granted / r_max
 
     return TrialResult(
-        trial=trial, variant=args.variant, expected=expected, top1=top1,
-        expected_rank=expected_rank, budget_fraction=budget_fraction,
+        trial=trial,
+        variant=args.variant,
+        expected=expected,
+        top1=top1,
+        expected_rank=expected_rank,
+        budget_fraction=budget_fraction,
         rank_saturation=rank_saturation,
         max_budget_share=r_max * cost_per_rank / max(budget, 1),
-        accuracy_before=acc_before, accuracy_after=acc_after, notes=notes,
+        accuracy_before=acc_before,
+        accuracy_after=acc_after,
+        notes=notes,
     )
 
 
+# Relabel one side of the task; the weights stay exactly as trained.
 def run_task_trial(args, base_args, ckpt: Path, trial: int) -> TrialResult:
-    """Relabel one side of the task; the weights stay exactly as trained."""
     base_task = build_task(args.task)
     relabelled = Relabelled(base_task, TASK_VARIANTS[args.variant], seed=trial)
     model = _load(ckpt)
@@ -184,26 +174,42 @@ def run_task_trial(args, base_args, ckpt: Path, trial: int) -> TrialResult:
     )["accuracy"]
 
     return _score_trial(
-        args, base_args, model, relabelled, relabelled.expected_module, trial,
-        acc_before, acc_after,
+        args,
+        base_args,
+        model,
+        relabelled,
+        relabelled.expected_module,
+        trial,
+        acc_before,
+        acc_after,
         include_embedding=relabelled.expected_module == "tok_emb",
         notes={"side": relabelled.side},
     )
 
 
+# Damage one weight matrix; the task stays as trained.
 def run_weight_trial(args, base_args, ckpt: Path, trial: int, target: str) -> TrialResult:
-    """Damage one weight matrix; the task stays as trained."""
     task = build_task(args.task)
     model = _load(ckpt)
     eval_batch = task.sample(1024, torch.Generator().manual_seed(30_000))
     acc_before = task.metrics(model, eval_batch)["accuracy"]
-    corrupt_module(model, target, args.variant, args.scale,
-                   torch.Generator().manual_seed(40_000 + trial))
+    corrupt_module(
+        model, target, args.variant, args.scale, torch.Generator().manual_seed(40_000 + trial)
+    )
     acc_after = task.metrics(model, eval_batch)["accuracy"]
 
-    return _score_trial(args, base_args, model, task, target, trial,
-                        acc_before, acc_after, include_embedding=False,
-                        notes={"corrupted": target})
+    return _score_trial(
+        args,
+        base_args,
+        model,
+        task,
+        target,
+        trial,
+        acc_before,
+        acc_after,
+        include_embedding=False,
+        notes={"corrupted": target},
+    )
 
 
 def summarise(results: list[TrialResult], signals: list[str], gating: bool) -> dict:
@@ -222,9 +228,7 @@ def summarise(results: list[TrialResult], signals: list[str], gating: bool) -> d
             "mean_budget_fraction": sum(fracs) / len(fracs),
             "min_budget_fraction": min(fracs),
         }
-    out["mean_accuracy_drop"] = sum(
-        r.accuracy_before - r.accuracy_after for r in results
-    ) / n
+    out["mean_accuracy_drop"] = sum(r.accuracy_before - r.accuracy_after for r in results) / n
 
     signal = "ggn" if "ggn" in signals else signals[0]
     top1 = out["signals"][signal]["top1_rate"]
@@ -257,18 +261,34 @@ def summarise(results: list[TrialResult], signals: list[str], gating: bool) -> d
 
 
 def main(argv: list[str] | None = None) -> dict:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--task", default="mod97_add")
-    p.add_argument("--family", choices=["task", "weight"], default="task",
-                   help="task-level relabelling (gates P2) or weight-level damage")
-    p.add_argument("--variant", default="label_permute",
-                   help=f"{'|'.join(TASK_VARIANTS)} or {'|'.join(WEIGHT_VARIANTS)}")
-    p.add_argument("--scale", type=float, default=1.0,
-                   help="weight family: noise sigma in units of RMS(W), or the multiplier")
+    p.add_argument(
+        "--family",
+        choices=["task", "weight"],
+        default="task",
+        help="task-level relabelling (gates P2) or weight-level damage",
+    )
+    p.add_argument(
+        "--variant",
+        default="label_permute",
+        help=f"{'|'.join(TASK_VARIANTS)} or {'|'.join(WEIGHT_VARIANTS)}",
+    )
+    p.add_argument(
+        "--scale",
+        type=float,
+        default=1.0,
+        help="weight family: noise sigma in units of RMS(W), or the multiplier",
+    )
     p.add_argument("--trials", type=int, default=20)
-    p.add_argument("--targets", nargs="*", default=None,
-                   help="weight family: modules to damage; default cycles over all targets")
+    p.add_argument(
+        "--targets",
+        nargs="*",
+        default=None,
+        help="weight family: modules to damage; default cycles over all targets",
+    )
     p.add_argument("--signals", nargs="+", default=["gradnorm", "ggn", "newton", "kfac"])
     p.add_argument("--n-probes", type=int, default=16)
     p.add_argument("--isolate", action="store_true", default=True)
@@ -285,12 +305,22 @@ def main(argv: list[str] | None = None) -> dict:
     if args.variant not in known:
         p.error(f"variant {args.variant!r} is not in the {args.family} family ({sorted(known)})")
 
-    base_args = cs1.build_parser().parse_args([
-        "--source", args.task, "--target", args.task,
-        "--pretrain-steps", str(args.pretrain_steps),
-        "--rank", str(args.rank),
-        "--d-model", str(args.d_model), "--n-layers", str(args.n_layers),
-    ])
+    base_args = cs1.build_parser().parse_args(
+        [
+            "--source",
+            args.task,
+            "--target",
+            args.task,
+            "--pretrain-steps",
+            str(args.pretrain_steps),
+            "--rank",
+            str(args.rank),
+            "--d-model",
+            str(args.d_model),
+            "--n-layers",
+            str(args.n_layers),
+        ]
+    )
     ckpt = cs1.pretrain(base_args)
 
     if args.family == "task":
@@ -304,8 +334,10 @@ def main(argv: list[str] | None = None) -> dict:
 
     summary = summarise(results, args.signals, gating=args.family == "task")
     payload = {"args": vars(args), "summary": summary, "trials": [asdict(r) for r in results]}
-    out = Path(args.out) if args.out else (
-        cs1.RUNS / "planted" / f"{args.task}_{args.family}_{args.variant}.json"
+    out = (
+        Path(args.out)
+        if args.out
+        else (cs1.RUNS / "planted" / f"{args.task}_{args.family}_{args.variant}.json")
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, indent=2, sort_keys=True))

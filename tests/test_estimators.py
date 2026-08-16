@@ -1,4 +1,4 @@
-"""Rung 2: stochastic and Krylov estimators against dense references."""
+"""Stochastic and Krylov estimators against dense references."""
 
 from __future__ import annotations
 
@@ -25,17 +25,21 @@ def _dense_block(op, names):
     return dense_from_matvec(op.block_operator(names), op.block_dim(names))
 
 
+# The estimator must land within 3 standard errors of the dense trace.
+#
+# Checking against its *own* reported error bar is the point: a trace estimator
+# whose value is close but whose variance is mis-reported is still unusable for
+# allocation, because the ranking confidence would be wrong.
 def test_hutchinson_trace_within_its_own_error_bar(mlp):
-    """The estimator must land within 3 standard errors of the dense trace.
-
-    Checking against its *own* reported error bar is the point: a trace estimator
-    whose value is close but whose variance is mis-reported is still unusable for
-    allocation, because the ranking confidence would be wrong.
-    """
     model, task, batches = mlp
     blocks = {"fc1": ["fc1.weight"], "fc2": ["fc2.weight"], "head": ["head.weight"]}
-    op = HVPOperator(model, task, batches, param_names=[n for v in blocks.values() for n in v],
-                     dtype=torch.float64)
+    op = HVPOperator(
+        model,
+        task,
+        batches,
+        param_names=[n for v in blocks.values() for n in v],
+        dtype=torch.float64,
+    )
     exact = {m: float(_dense_block(op, names).trace()) for m, names in blocks.items()}
 
     stats = hutchinson_trace(op, blocks, n_probes=64, seed=0, isolate=True)
@@ -43,12 +47,17 @@ def test_hutchinson_trace_within_its_own_error_bar(mlp):
         assert abs(stats.mean[m] - exact[m]) <= 3 * stats.sem[m] + 1e-9, m
 
 
+# Cross-block terms are zero-mean, so the shared-probe estimator is unbiased.
 def test_hutchinson_trace_unbiased_without_isolation(mlp):
-    """Cross-block terms are zero-mean, so the shared-probe estimator is unbiased."""
     model, task, batches = mlp
     blocks = {"fc1": ["fc1.weight"], "fc2": ["fc2.weight"]}
-    op = HVPOperator(model, task, batches, param_names=[n for v in blocks.values() for n in v],
-                     dtype=torch.float64)
+    op = HVPOperator(
+        model,
+        task,
+        batches,
+        param_names=[n for v in blocks.values() for n in v],
+        dtype=torch.float64,
+    )
     exact = {m: float(_dense_block(op, names).trace()) for m, names in blocks.items()}
     shared = hutchinson_trace(op, blocks, n_probes=256, seed=1, isolate=False)
     for m in blocks:
@@ -64,8 +73,8 @@ def test_hutchinson_diag_converges(mlp):
     assert rel_error(diag["fc2.weight"].reshape(-1), exact) < 0.25
 
 
+# Top Ritz values vs. eigvalsh: extremal eigenvalues converge first.
 def test_lanczos_matches_dense_eigendecomposition(mlp):
-    """Top Ritz values vs. eigvalsh: extremal eigenvalues converge first."""
     model, task, batches = mlp
     names = ["fc2.weight"]
     op = HVPOperator(model, task, batches, param_names=names, dtype=torch.float64)
@@ -75,19 +84,20 @@ def test_lanczos_matches_dense_eigendecomposition(mlp):
     assert rel_error(got, reference) < 1e-6
 
 
+# k = dim with full reorthogonalisation must reproduce the whole spectrum.
 def test_lanczos_is_exact_on_an_exhausted_krylov_space(quadratic):
-    """k = dim with full reorthogonalisation must reproduce the whole spectrum."""
     model, task, batches, A = quadratic
     op = HVPOperator(model, task, batches, dtype=torch.float64)
     n = A.shape[0]
-    alpha, beta, Q = lanczos(op.block_operator(["x"]), n, n,
-                             device="cpu", dtype=torch.float64, seed=0)
+    alpha, beta, Q = lanczos(
+        op.block_operator(["x"]), n, n, device="cpu", dtype=torch.float64, seed=0
+    )
     assert rel_error(ritz_values(alpha, beta), torch.linalg.eigvalsh(A)) < 1e-10
     assert rel_error(Q @ Q.T, torch.eye(len(alpha), dtype=torch.float64)) < 1e-10
 
 
+# 0.5g^T(G+lambdaI)^-1g from T_k alone vs. an explicit dense solve.
 def test_golub_meurant_gain_matches_dense_inverse(mlp):
-    """½gᵀ(G+λI)⁻¹g from T_k alone vs. an explicit dense solve."""
     model, task, batches = mlp
     names = ["fc2.weight"]
     op = GGNOperator(model, task, batches, param_names=names, dtype=torch.float64)
@@ -101,8 +111,8 @@ def test_golub_meurant_gain_matches_dense_inverse(mlp):
     assert abs(got - exact) / abs(exact) < 1e-6
 
 
+# Gauss quadrature is exact for polynomials of degree < 2k: check g^TAg.
 def test_quadrature_reproduces_the_trace_free_moments(quadratic):
-    """Gauss quadrature is exact for polynomials of degree < 2k: check gᵀAg."""
     model, task, batches, A = quadratic
     op = HVPOperator(model, task, batches, dtype=torch.float64)
     grad = op.gradient()
@@ -112,28 +122,33 @@ def test_quadrature_reproduces_the_trace_free_moments(quadratic):
     assert abs(q.quadratic_form(lambda t: t**0) - float(g @ g)) / float(g @ g) < 1e-12
 
 
+# Cross-block comparability requires a single lambda; the API must enforce it.
 def test_newton_gains_share_one_damping(mlp):
-    """Cross-block comparability requires a single λ; the API must enforce it."""
     model, task, batches = mlp
     blocks = {"fc1": ["fc1.weight"], "fc2": ["fc2.weight"], "head": ["head.weight"]}
-    op = GGNOperator(model, task, batches, param_names=[n for v in blocks.values() for n in v],
-                     dtype=torch.float64)
+    op = GGNOperator(
+        model,
+        task,
+        batches,
+        param_names=[n for v in blocks.values() for n in v],
+        dtype=torch.float64,
+    )
     gains, quads, lam = newton_gains(op, blocks, op.gradient(), damping_rel=1e-2, k=20)
     assert lam == pytest.approx(1e-2 * max(q.theta_max for q in quads.values()))
     for m, names in blocks.items():
-        assert gains[m] == pytest.approx(block_newton_gain(op, names, op.gradient(),
-                                                           damping=lam, k=20)["gain"], rel=1e-9)
+        assert gains[m] == pytest.approx(
+            block_newton_gain(op, names, op.gradient(), damping=lam, k=20)["gain"], rel=1e-9
+        )
         assert gains[m] > 0.0  # PSD operator, positive damping
 
 
+# The gain must invert sensitivity: 0.5g^2/(h+lambda) grows with g and shrinks with h.
+#
+# This is the distinction the whole method rests on, a stiff, near-optimal
+# block must not attract budget just because its curvature is large.
 def test_gain_is_large_when_gradient_is_large_and_curvature_is_small():
-    """The gain must invert sensitivity: ½g²/(h+λ) grows with g and shrinks with h.
-
-    This is the distinction the whole method rests on -- a stiff, near-optimal
-    block must not attract budget just because its curvature is large.
-    """
     lam = 1e-3
-    soft = 0.5 * 1.0**2 / (0.01 + lam)   # big gradient, flat block
+    soft = 0.5 * 1.0**2 / (0.01 + lam)  # big gradient, flat block
     stiff = 0.5 * 1.0**2 / (100.0 + lam)  # same gradient, stiff block
     assert soft > stiff
     assert math.isclose(soft / stiff, (100.0 + lam) / (0.01 + lam))
