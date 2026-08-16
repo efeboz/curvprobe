@@ -1,0 +1,750 @@
+{
+  "args": {
+    "d_model": 128,
+    "family": "task",
+    "isolate": true,
+    "n_layers": 3,
+    "n_probes": 8,
+    "out": null,
+    "pretrain_steps": 2500,
+    "probe_batch": 256,
+    "probe_examples": 512,
+    "rank": 4,
+    "scale": 1.0,
+    "signals": [
+      "gradnorm",
+      "ggn",
+      "newton",
+      "kfac"
+    ],
+    "targets": null,
+    "task": "sort8",
+    "trials": 20,
+    "variant": "label_permute"
+  },
+  "summary": {
+    "P2": {
+      "diagnostics": {
+        "budget_share_criterion_attainable": false,
+        "max_reachable_budget_share": 0.08218789854045629,
+        "top1_rate_by_signal": {
+          "ggn": 0.0,
+          "gradnorm": 1.0,
+          "kfac": 0.0,
+          "newton": 1.0
+        },
+        "twostage_rank_saturation": 1.0
+      },
+      "preregistered": {
+        "budget_share_required": 0.6,
+        "gating": true,
+        "pass": false,
+        "signal": "ggn",
+        "top1_rate": 0.0,
+        "top1_required": 0.95,
+        "twostage_budget_share": 0.08250867418650853
+      }
+    },
+    "gating": true,
+    "mean_accuracy_drop": 0.9312255859375,
+    "n_trials": 20,
+    "rules": {
+      "prop": {
+        "mean_budget_fraction": 0.020579732801080376,
+        "min_budget_fraction": 0.02054697463511407
+      },
+      "topmass": {
+        "mean_budget_fraction": 0.05307015137045299,
+        "min_budget_fraction": 0.005146041097348902
+      },
+      "twostage": {
+        "mean_budget_fraction": 0.08250867418650853,
+        "min_budget_fraction": 0.08233957978421351
+      }
+    },
+    "signals": {
+      "ggn": {
+        "mean_expected_rank": 9.3,
+        "top1_rate": 0.0,
+        "top3_rate": 0.0
+      },
+      "gradnorm": {
+        "mean_expected_rank": 1.0,
+        "top1_rate": 1.0,
+        "top3_rate": 1.0
+      },
+      "kfac": {
+        "mean_expected_rank": 2.65,
+        "top1_rate": 0.0,
+        "top3_rate": 0.9
+      },
+      "newton": {
+        "mean_expected_rank": 1.0,
+        "top1_rate": 1.0,
+        "top3_rate": 1.0
+      }
+    }
+  },
+  "trials": [
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.005146041097348902,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 11,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.0625,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.o_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 0,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.058837890625,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.08233957978421351,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 7,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 1.0,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 1,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0638427734375,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.08233957978421351,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 8,
+        "gradnorm": 1,
+        "kfac": 4,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 1.0,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.o_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 2,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.19091796875,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.03605555752903982,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 9,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.4375,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 3,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.06494140625,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.03605555752903982,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 10,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.4375,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 4,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0594482421875,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.08271534512264689,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 8,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 1.0,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 5,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.06702222222222222,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 10,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.8125,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 6,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0638427734375,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.0257851122096952,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 11,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.3125,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 7,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.010285876427608712,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 10,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.125,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.o_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 8,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.020640569395017794,
+        "topmass": 0.08271534512264689,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 7,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 1.0,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 9,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.020640569395017794,
+        "topmass": 0.08233957978421351,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 7,
+        "gradnorm": 1,
+        "kfac": 4,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 1.0,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 10,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.31591796875,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.020640569395017794,
+        "topmass": 0.03605555752903982,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 13,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.4375,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.q_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 11,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.020640569395017794,
+        "topmass": 0.08233957978421351,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 7,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 1.0,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 12,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.1845703125,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.07213417667543173,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 10,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.875,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 13,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.020640569395017794,
+        "topmass": 0.0411814825333712,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 11,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.5,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.o_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 14,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.1278076171875,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.06702222222222222,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 8,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.8125,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 15,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0594482421875,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.015419517209599092,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 11,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.1875,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.o_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 16,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.020640569395017794,
+        "topmass": 0.08233957978421351,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 7,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 1.0,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.v_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 17,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.1859130859375,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.02054697463511407,
+        "topmass": 0.03605555752903982,
+        "twostage": 0.08233957978421351
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 9,
+        "gradnorm": 1,
+        "kfac": 2,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.4375,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.o_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 18,
+      "variant": "label_permute"
+    },
+    {
+      "accuracy_after": 0.0,
+      "accuracy_before": 1.0,
+      "budget_fraction": {
+        "prop": 0.020640569395017794,
+        "topmass": 0.03605555752903982,
+        "twostage": 0.08271534512264689
+      },
+      "expected": "unembed",
+      "expected_rank": {
+        "ggn": 12,
+        "gradnorm": 1,
+        "kfac": 3,
+        "newton": 1
+      },
+      "max_budget_share": 0.08218789854045629,
+      "notes": {
+        "side": "target"
+      },
+      "rank_saturation": {
+        "prop": 0.25,
+        "topmass": 0.4375,
+        "twostage": 1.0
+      },
+      "top1": {
+        "ggn": "blocks.0.attn.o_proj",
+        "gradnorm": "unembed",
+        "kfac": "blocks.0.attn.o_proj",
+        "newton": "unembed"
+      },
+      "trial": 19,
+      "variant": "label_permute"
+    }
+  ]
+}
