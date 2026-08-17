@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from argparse import Namespace
+from types import ModuleType
 
 import pytest
 from case_studies.cs2_distilbert import data, run, sweep
@@ -82,9 +84,6 @@ def test_p3b_sweep_plumbs_one_fixed_protocol_to_every_arm(monkeypatch, tmp_path)
 
 
 def test_dataset_fallback_preserves_the_real_namespaced_error(monkeypatch):
-    import datasets
-    import transformers
-
     primary = PermissionError("cached dataset lock is not writable")
     calls = []
 
@@ -94,12 +93,17 @@ def test_dataset_fallback_preserves_the_real_namespaced_error(monkeypatch):
             raise primary
         raise ValueError("obsolete bare alias")
 
-    monkeypatch.setattr(datasets, "load_dataset", fail_load)
-    monkeypatch.setattr(
-        transformers.AutoTokenizer,
-        "from_pretrained",
-        lambda _name: object(),
-    )
+    datasets = ModuleType("datasets")
+    datasets.load_dataset = fail_load
+    transformers = ModuleType("transformers")
+
+    class AutoTokenizer:
+        from_pretrained = staticmethod(lambda _name: object())
+
+    transformers.AutoTokenizer = AutoTokenizer
+    monkeypatch.setitem(sys.modules, "datasets", datasets)
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+
     with pytest.raises(PermissionError, match="lock is not writable"):
         data.load_glue("cola", train_subset=4, eval_subset=4)
     assert calls == [("nyu-mll/glue", "cola"), ("glue", "cola")]
